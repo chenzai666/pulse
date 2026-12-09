@@ -70,6 +70,56 @@ struct PendingObservation {
     bool transient_capture = false;
 };
 
+// Filters pure cursor movement out of GetLastInputInfo() ticks while
+// preserving keyboard, mouse button, and wheel activity.
+class PointerMoveFilter {
+public:
+    void Reset(uint32_t input_tick, int32_t cursor_x, int32_t cursor_y) noexcept {
+        raw_tick_ = input_tick;
+        effective_tick_ = input_tick;
+        cursor_x_ = cursor_x;
+        cursor_y_ = cursor_y;
+        initialized_ = true;
+    }
+
+    uint32_t Observe(uint32_t input_tick, bool cursor_ok, int32_t cursor_x, int32_t cursor_y,
+                     bool interactive_key_event) noexcept {
+        if (!initialized_) {
+            Reset(input_tick, cursor_x, cursor_y);
+            return effective_tick_;
+        }
+        if (interactive_key_event) {
+            effective_tick_ = input_tick != effective_tick_ ? input_tick : effective_tick_ + 1;
+            raw_tick_ = input_tick;
+            if (cursor_ok) {
+                cursor_x_ = cursor_x;
+                cursor_y_ = cursor_y;
+            }
+            return effective_tick_;
+        }
+        if (input_tick != raw_tick_) {
+            const bool cursor_moved = cursor_ok && (cursor_x != cursor_x_ || cursor_y != cursor_y_);
+            raw_tick_ = input_tick;
+            if (cursor_ok) {
+                cursor_x_ = cursor_x;
+                cursor_y_ = cursor_y;
+            }
+            if (!cursor_moved) effective_tick_ = input_tick;
+        }
+        return effective_tick_;
+    }
+
+    uint32_t effective_tick() const noexcept { return effective_tick_; }
+    uint32_t raw_tick() const noexcept { return raw_tick_; }
+
+private:
+    uint32_t raw_tick_ = 0;
+    uint32_t effective_tick_ = 0;
+    int32_t cursor_x_ = 0;
+    int32_t cursor_y_ = 0;
+    bool initialized_ = false;
+};
+
 // Keep a returning dialog pending while Shell restores its focus. Input ticks
 // include harmless pointer movement and switch-key releases; guard the actual
 // filename and the first established focus before restarting the idle period.
@@ -107,6 +157,16 @@ public:
             // tick is the last one belonging to the activation click.
             baseline_input_ = value.input_tick;
             capture_rebased_ = false;
+        }
+        if (!have_filename_ && value.switching_input_down) {
+            baseline_input_ = value.input_tick;
+            switch_rebased_ = true;
+            have_idle_ = false;
+            return PendingDecision::FilenameWait;
+        }
+        if (!have_filename_ && switch_rebased_) {
+            baseline_input_ = value.input_tick;
+            switch_rebased_ = false;
         }
         if (!have_filename_ && value.input_tick != baseline_input_) return PendingDecision::UnprotectedInput;
         if (value.gui_ready && !value.safe_focus) return PendingDecision::UnsafeInteraction;
@@ -158,6 +218,7 @@ public:
         have_idle_ = false;
         have_filename_ = false;
         capture_rebased_ = false;
+        switch_rebased_ = false;
         filename_.clear();
     }
     uint32_t input_tick() const noexcept { return input_tick_; }
@@ -166,7 +227,7 @@ private:
     uint64_t queued_at_ = 0, idle_at_ = 0;
     uintptr_t filename_control_ = 0, focus_ = 0;
     uint32_t input_tick_ = 0, baseline_input_ = 0;
-    bool have_idle_ = false, have_filename_ = false, capture_rebased_ = false;
+    bool have_idle_ = false, have_filename_ = false, capture_rebased_ = false, switch_rebased_ = false;
     std::wstring filename_;
 };
 

@@ -356,6 +356,49 @@ int main() {
     t.PulseForeground(pulse_window, L"");
     t.DialogForeground(dialog);
     Check(!t.Consume(dialog, pulse_window, L"C:\\final"), "empty initial folder is rejected");
+
+    using pulse::app::folder_link::PointerMoveFilter;
+    PointerMoveFilter filter;
+    filter.Reset(1000, 100, 200);
+    Check(filter.effective_tick() == 1000 && filter.raw_tick() == 1000,
+          "pointer filter initializes with baseline tick");
+    Check(filter.Observe(1040, true, 125, 210, false) == 1000 && filter.raw_tick() == 1040,
+          "pure cursor motion keeps effective tick stable");
+    Check(filter.Observe(1080, true, 160, 220, false) == 1000 && filter.raw_tick() == 1080,
+          "repeated cursor motion keeps effective tick stable");
+    const uint32_t key_tick = filter.Observe(1080, true, 170, 225, true);
+    Check(key_tick != 1000,
+          "interactive key event advances effective tick even when cursor moved");
+    Check(filter.Observe(1120, true, 170, 225, false) == 1120 && filter.raw_tick() == 1120,
+          "tick change with stationary cursor advances effective tick");
+    Check(filter.Observe(1160, false, 170, 225, false) == 1160 && filter.raw_tick() == 1160,
+          "unavailable cursor position fails shut and advances effective tick");
+
+    pending.BeginBaseline(16000, 500);
+    observed = {16000, 500, 0, 0, L"", true, true, true, true, FilenameProbeStatus::Missing, true};
+    Check(pending.Observe(observed) == PendingDecision::FilenameWait,
+          "held switch input during missing filename waits instead of failing");
+    observed.now = 16050; observed.input_tick = 505;
+    Check(pending.Observe(observed) == PendingDecision::FilenameWait,
+          "input changes while switch key is held fold into missing-filename baseline");
+    observed.now = 16100; observed.input_tick = 510; observed.switching_input_down = false;
+    observed.filename_status = FilenameProbeStatus::Ready;
+    observed.filename_control = 101; observed.filename = L"baseline.txt";
+    observed.focus = 101;
+    Check(pending.Observe(observed) == PendingDecision::InputDebounce,
+          "switch release tick is absorbed without triggering unprotected input");
+    observed.now = 16250;
+    Check(pending.Observe(observed) == PendingDecision::Ready,
+          "dialog dispatches after filename and focus stabilize following switch release");
+
+    pending.BeginBaseline(17000, 600);
+    observed = {17000, 600, 0, 0, L"", true, true, true, true, FilenameProbeStatus::Missing, true};
+    Check(pending.Observe(observed) == PendingDecision::FilenameWait,
+          "held switch input begins missing-filename wait within deadline");
+    observed.now = 18200; observed.input_tick = 650;
+    Check(pending.Observe(observed) == PendingDecision::Expired,
+          "held switch input during missing filename cannot extend 1200ms deadline");
+
     std::printf("SUMMARY failures=%d\n", failures);
     return failures ? 1 : 0;
 }

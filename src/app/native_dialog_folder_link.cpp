@@ -236,14 +236,16 @@ struct FilenameControl {
     int count = 0;
 };
 BOOL CALLBACK FindFilenameControl(HWND window, LPARAM param) {
+    if (!ClassIs(window, L"Edit") || !IsWindowVisible(window)) return TRUE;
+    const int id = GetDlgCtrlID(window);
+    if (id != 1001 && id != 1152) return TRUE;
     auto& found = *reinterpret_cast<FilenameControl*>(param);
-    if (!ClassIs(window, L"Edit") || GetDlgCtrlID(window) != 1001 || !IsWindowVisible(window)) return TRUE;
     bool combo = false;
     for (HWND parent = GetParent(window); parent && parent != found.dialog; parent = GetParent(parent)) {
         if (ClassIs(parent, L"Address Band Root")) return TRUE;
         if (ClassIs(parent, L"ComboBox") || ClassIs(parent, L"ComboBoxEx32")) combo = true;
     }
-    if (combo) { ++found.count; found.edit = window; }
+    if (id == 1152 || combo) { ++found.count; found.edit = window; }
     return TRUE;
 }
 folder_link::FilenameProbeStatus ProbeFilename(const WindowIdentity& dialog, HWND& edit, std::wstring& text) {
@@ -264,14 +266,22 @@ folder_link::FilenameProbeStatus ProbeFilename(const WindowIdentity& dialog, HWN
 bool ReadFilename(const WindowIdentity& dialog, HWND& edit, std::wstring& text) {
     return ProbeFilename(dialog, edit, text) == folder_link::FilenameProbeStatus::Ready;
 }
+bool IsUnsettledDialogFocus(HWND window, const WindowIdentity& dialog, HWND focus) {
+    if (!focus) return true; // Shell may restore focus after the foreground event.
+    if (focus == window && SameThread(focus, dialog)) return true;
+    if (IsChild(window, focus) && SameThread(focus, dialog) && !IsWindowVisible(focus)) return true;
+    HWND owner = GetWindow(window, GW_OWNER);
+    return owner && !IsWindowEnabled(owner) && SameThread(focus, dialog) &&
+        (focus == owner || IsChild(owner, focus));
+}
+
 bool SafePendingFocus(const WindowIdentity& dialog, const GUITHREADINFO& info, DWORD* reason = nullptr) {
     const auto reject = [reason](DWORD value) { if (reason) *reason = value; return false; };
     if (info.hwndCapture) return reject(1);
     if (info.flags & (GUI_INMENUMODE | GUI_INMOVESIZE | GUI_POPUPMENUMODE | GUI_SYSTEMMENUMODE)) return reject(2);
-    if (!info.hwndFocus) return true; // Shell may restore focus after the foreground event.
     HWND window = reinterpret_cast<HWND>(dialog.window);
+    if (IsUnsettledDialogFocus(window, dialog, info.hwndFocus)) return true;
     if (!IsChild(window, info.hwndFocus) || !SameThread(info.hwndFocus, dialog)) return reject(3);
-    if (!IsWindowVisible(info.hwndFocus)) return true; // Stale hidden focus is not an established editor.
     for (HWND control = info.hwndFocus; control && control != window; control = GetParent(control))
         if (ClassIs(control, L"Address Band Root")) return reject(4);
     return true;
@@ -282,25 +292,67 @@ bool IdleSince(DWORD tick) {
     return GetLastInputInfo(&input) && input.dwTime == tick;
 }
 
+void PrimeInteractiveKeyState() {
+    for (const int vk : {0x01, 0x02, 0x04, 0x05, 0x06}) (void)GetAsyncKeyState(vk);
+    for (int vk = 0x08; vk <= 0xFE; ++vk) (void)GetAsyncKeyState(vk);
+}
+
+bool PollInteractiveKeyEvent() {
+    bool active = false;
+    for (const int vk : {0x01, 0x02, 0x04, 0x05, 0x06}) {
+        if ((GetAsyncKeyState(vk) & 0x8001) != 0) active = true;
+    }
+    for (int vk = 0x08; vk <= 0xFE; ++vk) {
+        if ((GetAsyncKeyState(vk) & 0x8001) != 0) active = true;
+    }
+    return active;
+}
+
+bool ObserveEffectiveInput(folder_link::PointerMoveFilter& filter, DWORD& effective_tick, DWORD& raw_tick) {
+    LASTINPUTINFO input{sizeof(input), 0};
+    if (!GetLastInputInfo(&input)) return false;
+    POINT cursor{};
+    const bool cursor_ok = GetCursorPos(&cursor) != FALSE;
+    const bool interactive_key = PollInteractiveKeyEvent();
+    raw_tick = input.dwTime;
+    effective_tick = filter.Observe(input.dwTime, cursor_ok,
+        static_cast<int32_t>(cursor.x), static_cast<int32_t>(cursor.y), interactive_key);
+    return true;
+}
+
 bool FocusIs(DWORD thread, HWND control) {
     GUITHREADINFO info{sizeof(info)};
     return GetGUIThreadInfo(thread, &info) && info.hwndFocus == control;
 }
 
 bool Current(const WindowIdentity& dialog, const std::shared_ptr<NativeDialogFolderLink::Shared>& shared,
-             DWORD input_tick) {
+             DWORD input_tick, folder_link::PointerMoveFilter* input_filter = nullptr,
+             DWORD* reject_reason = nullptr) {
+    const auto fail = [reject_reason](DWORD reason) {
+        if (reject_reason) *reject_reason = reason;
+        return false;
+    };
     HWND window = reinterpret_cast<HWND>(dialog.window);
-    if (shared->stopping || !IsWindowVisible(window) || !IsWindowEnabled(window) ||
+    if (shared->stopping ||
         (shared->stop_event && WaitForSingleObject(shared->stop_event, 0) != WAIT_TIMEOUT) ||
         (shared->owner && WaitForSingleObject(shared->owner, 0) != WAIT_TIMEOUT) ||
-        (shared->supervisor && WaitForSingleObject(shared->supervisor, 0) != WAIT_TIMEOUT) ||
-        !ClassIs(window, L"#32770") || !SameIdentity(dialog) || !SameSecurity(dialog.process) ||
-        (!shared->marker.empty() && (shared->marked_window != window ||
-            GetPropW(window, shared->marker.c_str()) != reinterpret_cast<HANDLE>(1)))) return false;
+        (shared->supervisor && WaitForSingleObject(shared->supervisor, 0) != WAIT_TIMEOUT))
+        return fail(1);
+    if (!IsWindowVisible(window) || !IsWindowEnabled(window)) return fail(2);
+    if (!ClassIs(window, L"#32770") || !SameIdentity(dialog) || !SameSecurity(dialog.process)) return fail(3);
+    if (!shared->marker.empty() && (shared->marked_window != window ||
+        GetPropW(window, shared->marker.c_str()) != reinterpret_cast<HANDLE>(1)))
+        return fail(4);
 #ifdef PULSE_WITH_SELFTEST
     if (shared->test_allow_nonforeground) return true;
 #endif
-    return !shared->stopping && GetForegroundWindow() == window && IdleSince(input_tick);
+    if (GetForegroundWindow() != window) return fail(5);
+    if (input_filter) {
+        DWORD effective = 0, raw = 0;
+        if (!ObserveEffectiveInput(*input_filter, effective, raw) || effective != input_tick) return fail(6);
+        return true;
+    }
+    return IdleSince(input_tick) ? true : fail(6);
 }
 
 bool UiaBlankPoint(IUIAutomation* automation, HWND toolbar, POINT& point) {
@@ -428,12 +480,13 @@ struct RestoreFocus {
     const WindowIdentity& dialog;
     const std::shared_ptr<NativeDialogFolderLink::Shared>& shared;
     DWORD input_tick;
+    folder_link::PointerMoveFilter* input_filter;
     HWND band;
     HWND original_hwnd;
     IUIAutomationElement* original;
     ~RestoreFocus() {
         HWND window = reinterpret_cast<HWND>(dialog.window);
-        if (!original || !Current(dialog, shared, input_tick) || !IsWindow(original_hwnd) ||
+        if (!original || !Current(dialog, shared, input_tick, input_filter) || !IsWindow(original_hwnd) ||
             !IsChild(window, original_hwnd) || !SameThread(original_hwnd, dialog)) return;
         GUITHREADINFO current{sizeof(current)};
         if (GetGUIThreadInfo(dialog.thread, &current) && current.hwndFocus &&
@@ -446,6 +499,7 @@ struct RestoreAddress {
     const WindowIdentity& dialog;
     const std::shared_ptr<NativeDialogFolderLink::Shared>& shared;
     DWORD input_tick;
+    folder_link::PointerMoveFilter* input_filter;
     HWND band;
     HWND edit;
     const std::wstring& attempted;
@@ -453,13 +507,13 @@ struct RestoreAddress {
     bool changed = false;
     bool submitted = false;
     ~RestoreAddress() {
-        if (!changed || submitted || !Current(dialog, shared, input_tick) || !IsWindow(edit) ||
+        if (!changed || submitted || !Current(dialog, shared, input_tick, input_filter) || !IsWindow(edit) ||
             !SameThread(edit, dialog) || !IsChild(band, edit) || !ClassIs(edit, L"Edit") ||
             GetDlgCtrlID(edit) != kAddressId || !FocusIs(dialog.thread, edit)) return;
         std::wstring current;
         DWORD_PTR ignored = 0;
-        if (ReadControl(edit, current) && current == attempted && Current(dialog, shared, input_tick) &&
-            FocusIs(dialog.thread, edit))
+        if (ReadControl(edit, current) && current == attempted &&
+            Current(dialog, shared, input_tick, input_filter) && FocusIs(dialog.thread, edit))
             SendTimed(edit, WM_SETTEXT, 0, reinterpret_cast<LPARAM>(previous.c_str()), ignored);
     }
 };
@@ -482,13 +536,14 @@ struct ReleaseToolbar {
     const WindowIdentity& dialog;
     const std::shared_ptr<NativeDialogFolderLink::Shared>& shared;
     DWORD input_tick;
+    folder_link::PointerMoveFilter* input_filter;
     HWND band;
     HWND toolbar;
     bool down_attempted = false;
     bool up_sent = false;
     ~ReleaseToolbar() {
         HWND window = reinterpret_cast<HWND>(dialog.window);
-        if (!down_attempted || up_sent || !Current(dialog, shared, input_tick) ||
+        if (!down_attempted || up_sent || !Current(dialog, shared, input_tick, input_filter) ||
             shared->marker.empty() || shared->marked_window != reinterpret_cast<HWND>(dialog.window) ||
             GetPropW(shared->marked_window, shared->marker.c_str()) != reinterpret_cast<HANDLE>(1) ||
             !IsChild(window, band) || !ClassIs(band, L"Address Band Root") ||
@@ -498,7 +553,7 @@ struct ReleaseToolbar {
         GUITHREADINFO info{sizeof(info)};
         // Only release our down when this exact toolbar still owns capture.
         if (GetGUIThreadInfo(dialog.thread, &info) && info.hwndCapture == toolbar &&
-            Current(dialog, shared, input_tick) && IsChild(window, band) && IsChild(band, toolbar) &&
+            Current(dialog, shared, input_tick, input_filter) && IsChild(window, band) && IsChild(band, toolbar) &&
             ClassIs(band, L"Address Band Root") && GetDlgCtrlID(band) == kAddressId && SameThread(band, dialog) &&
             ClassIs(toolbar, L"ToolbarWindow32") && GetDlgCtrlID(toolbar) == kToolbarId && SameThread(toolbar, dialog)) {
             DWORD_PTR ignored = 0;
@@ -513,20 +568,21 @@ struct ReleaseReturn {
     const WindowIdentity& dialog;
     const std::shared_ptr<NativeDialogFolderLink::Shared>& shared;
     DWORD input_tick;
+    folder_link::PointerMoveFilter* input_filter;
     HWND band;
     HWND edit;
     bool attempted = false;
     bool released = false;
     ~ReleaseReturn() {
         HWND window = reinterpret_cast<HWND>(dialog.window);
-        if (!attempted || released || !Current(dialog, shared, input_tick) ||
+        if (!attempted || released || !Current(dialog, shared, input_tick, input_filter) ||
             shared->marker.empty() || shared->marked_window != reinterpret_cast<HWND>(dialog.window) ||
             GetPropW(shared->marked_window, shared->marker.c_str()) != reinterpret_cast<HANDLE>(1) ||
             !IsChild(window, band) || !ClassIs(band, L"Address Band Root") ||
             GetDlgCtrlID(band) != kAddressId || !SameThread(band, dialog) ||
             !IsWindow(edit) || !IsChild(band, edit) || !ClassIs(edit, L"Edit") ||
             GetDlgCtrlID(edit) != kAddressId || !SameThread(edit, dialog) || !FocusIs(dialog.thread, edit)) return;
-        if (!Current(dialog, shared, input_tick) || !IsChild(window, band) || !IsChild(band, edit) ||
+        if (!Current(dialog, shared, input_tick, input_filter) || !IsChild(window, band) || !IsChild(band, edit) ||
             !ClassIs(band, L"Address Band Root") || GetDlgCtrlID(band) != kAddressId || !SameThread(band, dialog) ||
             !ClassIs(edit, L"Edit") || GetDlgCtrlID(edit) != kAddressId || !SameThread(edit, dialog) ||
             !FocusIs(dialog.thread, edit)) return;
@@ -545,19 +601,32 @@ struct RecoverySession {
 
 void Navigate(const WindowIdentity& dialog, const std::wstring& folder,
               const std::shared_ptr<NativeDialogFolderLink::Shared>& shared, IUIAutomation* automation,
-              const DWORD* expected_input = nullptr) {
+              const DWORD* expected_input = nullptr, folder_link::PointerMoveFilter* input_filter = nullptr) {
     TraceFolderLink(L"navigate_begin");
-    LASTINPUTINFO input{sizeof(input), 0};
     if (shared->recovery && InterlockedCompareExchange(&shared->recovery->stage, 0, 0) != 0) {
         TraceFolderLink(L"navigate_source_rejected", 1); return;
     }
-    if (!GetLastInputInfo(&input)) { TraceFolderLink(L"navigate_source_rejected", 2); return; }
-    if (expected_input && input.dwTime != *expected_input) { TraceFolderLink(L"navigate_source_rejected", 3); return; }
-    if (!Current(dialog, shared, input.dwTime)) { TraceFolderLink(L"navigate_source_rejected", 4); return; }
+    folder_link::PointerMoveFilter local_filter;
+    DWORD effective_tick = 0, raw_tick = 0;
+    if (!input_filter) {
+        LASTINPUTINFO input{sizeof(input), 0};
+        if (!GetLastInputInfo(&input)) { TraceFolderLink(L"navigate_source_rejected", 2); return; }
+        PrimeInteractiveKeyState();
+        POINT cursor{};
+        (void)GetCursorPos(&cursor);
+        local_filter.Reset(input.dwTime, static_cast<int32_t>(cursor.x), static_cast<int32_t>(cursor.y));
+        input_filter = &local_filter;
+        effective_tick = local_filter.effective_tick();
+        raw_tick = input.dwTime;
+    } else if (!ObserveEffectiveInput(*input_filter, effective_tick, raw_tick)) {
+        TraceFolderLink(L"navigate_source_rejected", 2); return;
+    }
+    if (expected_input && effective_tick != *expected_input) { TraceFolderLink(L"navigate_source_rejected", 3); return; }
+    if (!Current(dialog, shared, effective_tick, input_filter)) { TraceFolderLink(L"navigate_source_rejected", 4); return; }
     if (!IsFolderSourcePath(folder)) { TraceFolderLink(L"navigate_source_rejected", 5); return; }
     const DWORD attributes = GetFileAttributesW(folder.c_str());
     if (attributes == INVALID_FILE_ATTRIBUTES || !(attributes & FILE_ATTRIBUTE_DIRECTORY) ||
-        !Current(dialog, shared, input.dwTime)) {
+        !Current(dialog, shared, effective_tick, input_filter)) {
         TraceFolderLink(L"navigate_source_attributes_rejected", attributes == INVALID_FILE_ATTRIBUTES ? GetLastError() : 0); return;
     }
     TraceFolderLink(L"navigate_source_ready");
@@ -582,7 +651,7 @@ void Navigate(const WindowIdentity& dialog, const std::wstring& folder,
     if (FAILED(focus_uia) || !original) { TraceFolderLink(L"navigate_uia_rejected", static_cast<DWORD>(focus_uia)); return; }
     TraceFolderLink(L"navigate_uia_ready");
     POINT point{};
-    if (!BlankPoint(automation, controls.toolbar, point) || !Current(dialog, shared, input.dwTime)) {
+    if (!BlankPoint(automation, controls.toolbar, point) || !Current(dialog, shared, effective_tick, input_filter)) {
         TraceFolderLink(L"navigate_blank_rejected", 1); return;
     }
     TraceFolderLink(L"navigate_blank_ready", 1);
@@ -593,23 +662,23 @@ void Navigate(const WindowIdentity& dialog, const std::wstring& folder,
     }
     POINT again{};
     if (!BlankPoint(automation, check.toolbar, again) || again.x != point.x || again.y != point.y ||
-        !Current(dialog, shared, input.dwTime) || !FocusIs(dialog.thread, original_focus)) {
+        !Current(dialog, shared, effective_tick, input_filter) || !FocusIs(dialog.thread, original_focus)) {
         TraceFolderLink(L"navigate_blank_rejected", 2); return;
     }
     TraceFolderLink(L"navigate_blank_ready", 2);
     RecoverySession recovery(shared->recovery);
     if (auto* r = shared->recovery) {
         r->pid = dialog.process; r->thread = dialog.thread; r->created = dialog.process_created;
-        r->input_tick = input.dwTime; r->dialog = dialog.window;
+        r->input_tick = raw_tick; r->dialog = dialog.window;
         r->band = reinterpret_cast<uintptr_t>(controls.band);
         r->toolbar = reinterpret_cast<uintptr_t>(check.toolbar);
         r->edit = 0; r->original_focus = reinterpret_cast<uintptr_t>(original_focus);
         r->original_text[0] = L'\0'; r->attempted_text[0] = L'\0';
     }
-    RestoreFocus restore{dialog, shared, input.dwTime, controls.band, original_focus, original.Get()};
+    RestoreFocus restore{dialog, shared, effective_tick, input_filter, controls.band, original_focus, original.Get()};
     DWORD_PTR ignored = 0;
     const LPARAM position = MAKELPARAM(point.x, point.y);
-    ReleaseToolbar release{dialog, shared, input.dwTime, controls.band, check.toolbar};
+    ReleaseToolbar release{dialog, shared, effective_tick, input_filter, controls.band, check.toolbar};
     release.down_attempted = true;
     recovery.Publish(1);
     if (!SendTimed(check.toolbar, WM_LBUTTONDOWN, MK_LBUTTON, position, ignored)) {
@@ -618,7 +687,7 @@ void Navigate(const WindowIdentity& dialog, const std::wstring& folder,
     TraceFolderLink(L"navigate_toolbar_down");
     // Mouse-up is directed to the same verified toolbar, even if the down
     // handler changed focus. Never send a message to a replacement window.
-    if (!Current(dialog, shared, input.dwTime) || !SameThread(check.toolbar, dialog) ||
+    if (!Current(dialog, shared, effective_tick, input_filter) || !SameThread(check.toolbar, dialog) ||
         !IsChild(check.band, check.toolbar) || !ClassIs(check.toolbar, L"ToolbarWindow32")) {
         TraceFolderLink(L"navigate_toolbar_up_rejected", 1); return;
     }
@@ -636,7 +705,11 @@ void Navigate(const WindowIdentity& dialog, const std::wstring& folder,
     DWORD editor_cancel = 0;
     const bool editor_ready = folder_link::WaitForAddressEditor([&] {
         if (GetTickCount64() > editor_deadline) { editor_cancel = 1; return folder_link::AddressEditorState::Cancelled; }
-        if (!Current(dialog, shared, input.dwTime)) { editor_cancel = 5; return folder_link::AddressEditorState::Cancelled; }
+        DWORD current_reason = 0;
+        if (!Current(dialog, shared, effective_tick, input_filter, &current_reason)) {
+            editor_cancel = 50 + current_reason;
+            return folder_link::AddressEditorState::Cancelled;
+        }
         if (!FindBand(window, check, false) || check.band != controls.band ||
             !SameThread(check.band, dialog)) { editor_cancel = 2; return folder_link::AddressEditorState::Cancelled; }
         GUITHREADINFO current{sizeof(current)};
@@ -652,9 +725,9 @@ void Navigate(const WindowIdentity& dialog, const std::wstring& folder,
     if (!editor_ready) { TraceFolderLink(L"address_editor_not_ready"); TraceFolderLink(L"navigate_editor_wait_cancel", editor_cancel); return; }
     TraceFolderLink(L"navigate_editor_ready");
     HWND edit = check.edit;
-    RestoreAddress restore_address{dialog, shared, input.dwTime, controls.band, edit, folder};
+    RestoreAddress restore_address{dialog, shared, effective_tick, input_filter, controls.band, edit, folder};
     if (!ReadControl(edit, restore_address.previous)) { TraceFolderLink(L"navigate_read_rejected", 1); return; }
-    if (!Current(dialog, shared, input.dwTime)) { TraceFolderLink(L"navigate_read_rejected", 2); return; }
+    if (!Current(dialog, shared, effective_tick, input_filter)) { TraceFolderLink(L"navigate_read_rejected", 2); return; }
     if (!FocusIs(dialog.thread, edit)) { TraceFolderLink(L"navigate_read_rejected", 3); return; }
     TraceFolderLink(L"navigate_read_ready");
     if (SamePhysicalFolder(restore_address.previous, folder)) {
@@ -674,19 +747,19 @@ void Navigate(const WindowIdentity& dialog, const std::wstring& folder,
     restore_address.changed = true;
     recovery.Publish(4);
     std::wstring text;
-    if (!Current(dialog, shared, input.dwTime)) { TraceFolderLink(L"navigate_readback_rejected", 1); return; }
+    if (!Current(dialog, shared, effective_tick, input_filter)) { TraceFolderLink(L"navigate_readback_rejected", 1); return; }
     if (!FindBand(window, check, false) || check.edit != edit || check.edits != 1 || !SameThread(edit, dialog)) {
         TraceFolderLink(L"navigate_readback_rejected", 2); return;
     }
     if (!FocusIs(dialog.thread, edit)) { TraceFolderLink(L"navigate_readback_rejected", 3); return; }
     if (!ReadControl(edit, text)) { TraceFolderLink(L"navigate_readback_rejected", 4); return; }
     if (text != folder) { TraceFolderLink(L"navigate_readback_rejected", 5); return; }
-    if (!Current(dialog, shared, input.dwTime)) { TraceFolderLink(L"navigate_readback_rejected", 6); return; }
+    if (!Current(dialog, shared, effective_tick, input_filter)) { TraceFolderLink(L"navigate_readback_rejected", 6); return; }
     if (!FocusIs(dialog.thread, edit)) { TraceFolderLink(L"navigate_readback_rejected", 7); return; }
     TraceFolderLink(L"navigate_readback_ready");
     // Only the proven, focused Address Band edit receives Enter. No global
     // input and no WM_COMMAND / IDOK are ever sent by Pulse.
-    ReleaseReturn release_return{dialog, shared, input.dwTime, controls.band, edit};
+    ReleaseReturn release_return{dialog, shared, effective_tick, input_filter, controls.band, edit};
     release_return.attempted = true;
     recovery.Publish(5);
     if (!SendTimed(edit, WM_KEYDOWN, VK_RETURN, 0, ignored)) {
@@ -698,7 +771,7 @@ void Navigate(const WindowIdentity& dialog, const std::wstring& folder,
 #ifdef PULSE_WITH_SELFTEST
     shared->test_issued = true;
 #endif
-    if (Current(dialog, shared, input.dwTime) && IsWindow(edit) && SameThread(edit, dialog) &&
+    if (Current(dialog, shared, effective_tick, input_filter) && IsWindow(edit) && SameThread(edit, dialog) &&
         ClassIs(edit, L"Edit") && GetDlgCtrlID(edit) == kAddressId && IsChild(controls.band, edit) &&
         FocusIs(dialog.thread, edit))
         release_return.released = SendTimed(edit, WM_KEYUP, VK_RETURN, 0, ignored);
@@ -720,6 +793,7 @@ struct Watcher {
     WindowIdentity pending_dialog{}, pending_pulse{};
     std::wstring pending_folder;
     folder_link::PendingNavigation pending_wait;
+    folder_link::PointerMoveFilter input_filter;
     bool focus_wait_reported = false, input_debounce_reported = false;
     bool capture_wait_reported = false;
     uint32_t baseline_wait_reported = 0;
@@ -746,11 +820,10 @@ struct Watcher {
             }
             ~Deadline() { if (value) InterlockedExchange64(value, 0); }
         } deadline(shared->deadline);
+        HWND window = reinterpret_cast<HWND>(pending_dialog.window);
         if (shared->stopping ||
-            GetForegroundWindow() != reinterpret_cast<HWND>(pending_dialog.window) ||
+            GetForegroundWindow() != window ||
             !SameIdentity(pending_dialog)) { CancelPending(L"pending_cancel_target"); return; }
-        LASTINPUTINFO input{sizeof(input), 0};
-        if (!GetLastInputInfo(&input)) { CancelPending(); return; }
         HWND filename_control = nullptr;
         std::wstring filename;
         const auto filename_status = ProbeFilename(pending_dialog, filename_control, filename);
@@ -766,22 +839,24 @@ struct Watcher {
             TraceFolderLink(L"pending_focus_capture_wait", focus_rejection);
             capture_wait_reported = true;
         }
-        const bool hidden_focus = safe_focus && info.hwndFocus && !IsWindowVisible(info.hwndFocus);
-        const HWND visible_focus = hidden_focus ? nullptr : info.hwndFocus;
+        const bool unsettled_focus = safe_focus && info.hwndFocus &&
+            IsUnsettledDialogFocus(window, pending_dialog, info.hwndFocus);
+        const HWND visible_focus = unsettled_focus ? nullptr : info.hwndFocus;
         bool switching_input_down = false;
         for (const int key : {VK_LBUTTON, VK_RBUTTON, VK_MBUTTON, VK_XBUTTON1, VK_XBUTTON2,
                               VK_CONTROL, VK_SHIFT, VK_MENU, VK_TAB, VK_LWIN, VK_RWIN})
             if (GetAsyncKeyState(key) & 0x8000) switching_input_down = true;
         Controls controls;
-        const bool controls_ready = FindBand(reinterpret_cast<HWND>(pending_dialog.window), controls) &&
+        const bool controls_ready = FindBand(window, controls) &&
             SameThread(controls.band, pending_dialog) && SameThread(controls.toolbar, pending_dialog) &&
             IsWindowEnabled(controls.toolbar);
         // Baseline acquisition crosses processes. Observe the input state
         // afterwards so typing during the read cannot become a new baseline.
-        if (!GetLastInputInfo(&input)) { CancelPending(); return; }
-        const auto decision = pending_wait.Observe({GetTickCount64(), input.dwTime,
+        DWORD effective_tick = 0, raw_tick = 0;
+        if (!ObserveEffectiveInput(input_filter, effective_tick, raw_tick)) { CancelPending(); return; }
+        const auto decision = pending_wait.Observe({GetTickCount64(), effective_tick,
             reinterpret_cast<uintptr_t>(filename_control), reinterpret_cast<uintptr_t>(visible_focus), filename,
-            GetForegroundWindow() == reinterpret_cast<HWND>(pending_dialog.window) && SameIdentity(pending_dialog),
+            GetForegroundWindow() == window && SameIdentity(pending_dialog),
             controls_ready, safe_focus, switching_input_down, filename_status, gui_ready, transient_capture});
         using folder_link::PendingDecision;
         if (!baseline_ready_reported && gui_ready && safe_focus && visible_focus &&
@@ -801,12 +876,12 @@ struct Watcher {
         }
         case PendingDecision::UnprotectedInput: CancelPending(L"pending_cancel_unprotected_input"); return;
         case PendingDecision::FocusWait: {
-            const DWORD reason = hidden_focus ? 9 : 10;
+            const DWORD reason = unsettled_focus ? 9 : 10;
             const uint32_t bit = 1u << reason;
             if (!(baseline_wait_reported & bit)) {
                 TraceFolderLink(L"pending_baseline_wait", reason); baseline_wait_reported |= bit;
             }
-            if (!focus_wait_reported) { TraceFolderLink(L"pending_focus_wait", hidden_focus ? 1 : 0); focus_wait_reported = true; }
+            if (!focus_wait_reported) { TraceFolderLink(L"pending_focus_wait", unsettled_focus ? 1 : 0); focus_wait_reported = true; }
             return;
         }
         case PendingDecision::InputDebounce:
@@ -821,7 +896,11 @@ struct Watcher {
             TraceFolderLink(L"pending_baseline_unsafe", focus_rejection);
             CancelPending(L"pending_cancel_interaction"); return;
         case PendingDecision::TargetChanged: CancelPending(L"pending_cancel_target"); return;
-        case PendingDecision::Expired: CancelPending(L"pending_cancel_timeout"); return;
+        case PendingDecision::Expired:
+            TraceFolderLink(L"pending_cancel_timeout",
+                (controls_ready ? 0u : 1u) | (switching_input_down ? 2u : 0u));
+            CancelPending(nullptr);
+            return;
         case PendingDecision::Ready: break;
         }
         const WindowIdentity dialog = pending_dialog, source = pending_pulse;
@@ -836,7 +915,7 @@ struct Watcher {
         } busy(navigating);
         WindowIdentity actual_source{};
         std::wstring folder;
-        if (!Current(dialog, shared, verified_input) ||
+        if (!Current(dialog, shared, verified_input, &input_filter) ||
             !PulseFolder(reinterpret_cast<HWND>(source.window), shared->owner_pid, actual_source, folder) ||
             !(actual_source == source) || _wcsicmp(folder.c_str(), expected_folder.c_str()) != 0) {
             TraceFolderLink(L"pending_cancel_source"); return;
@@ -845,11 +924,11 @@ struct Watcher {
         std::wstring final_filename;
         if (!ReadFilename(dialog, final_filename_control, final_filename) ||
             final_filename_control != filename_control || final_filename != filename ||
-            !FocusIs(dialog.thread, expected_focus) || !Current(dialog, shared, verified_input)) {
+            !FocusIs(dialog.thread, expected_focus) || !Current(dialog, shared, verified_input, &input_filter)) {
             TraceFolderLink(L"pending_cancel_dispatch_guard"); return;
         }
         TraceFolderLink(L"pending_dispatch");
-        Navigate(dialog, folder, shared, automation.Get(), &verified_input);
+        Navigate(dialog, folder, shared, automation.Get(), &verified_input, &input_filter);
     }
 
     void ClearMarker() {
@@ -954,8 +1033,12 @@ struct Watcher {
                 const ULONGLONG queued_at = GetTickCount64();
                 LASTINPUTINFO input{sizeof(input), 0};
                 if (GetLastInputInfo(&input) && window == GetForegroundWindow() && SameIdentity(identity)) {
+                    PrimeInteractiveKeyState();
+                    POINT cursor{};
+                    (void)GetCursorPos(&cursor);
+                    input_filter.Reset(input.dwTime, static_cast<int32_t>(cursor.x), static_cast<int32_t>(cursor.y));
                     pending_dialog = identity; pending_pulse = current_pulse; pending_folder = std::move(folder);
-                    pending_wait.BeginBaseline(queued_at, input.dwTime);
+                    pending_wait.BeginBaseline(queued_at, input_filter.effective_tick());
                     focus_wait_reported = input_debounce_reported = capture_wait_reported = false;
                     baseline_wait_reported = 0;
                     baseline_ready_reported = false;
@@ -973,12 +1056,28 @@ struct Watcher {
         transition.DialogForeground(identity, GetTickCount64());
     }
     void OnDestroy(HWND window) {
-        if (reinterpret_cast<uintptr_t>(window) == last_dialog.window ||
-            reinterpret_cast<uintptr_t>(window) == pulse.window) {
+        const uintptr_t handle = reinterpret_cast<uintptr_t>(window);
+        if (handle == pulse.window) {
             transition.OtherForeground();
             CancelPending();
             ClearMarker();
-            last_dialog = {}; pulse = {};
+            last_dialog = {};
+            pulse = {};
+            return;
+        }
+        if (handle == last_dialog.window) {
+            CancelPending();
+            ClearMarker();
+            last_dialog = {};
+            transition.OtherForeground();
+            HWND fg = GetForegroundWindow();
+            WindowIdentity current_pulse{};
+            std::wstring folder;
+            if (pulse.valid() && fg == reinterpret_cast<HWND>(pulse.window) &&
+                PulseFolder(fg, shared->owner_pid, current_pulse, folder)) {
+                pulse = current_pulse;
+                transition.PulseForeground(current_pulse, std::move(folder));
+            }
         }
     }
 };
