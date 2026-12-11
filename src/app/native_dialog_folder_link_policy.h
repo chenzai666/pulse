@@ -68,6 +68,7 @@ struct PendingObservation {
     // user edited; the baseline must absorb it instead of treating the very
     // act of coming back as an unsafe interaction.
     bool transient_capture = false;
+    uintptr_t fallback_focus = 0;
 };
 
 // Filters pure cursor movement out of GetLastInputInfo() ticks while
@@ -170,6 +171,11 @@ public:
         }
         if (!have_filename_ && value.input_tick != baseline_input_) return PendingDecision::UnprotectedInput;
         if (value.gui_ready && !value.safe_focus) return PendingDecision::UnsafeInteraction;
+        if (value.gui_ready && value.focus != 0) {
+            fallback_focus_ = 0;
+            fallback_since_ = 0;
+            fallback_input_tick_ = 0;
+        }
         if (value.gui_ready) {
             if (focus_ && value.focus != focus_) return PendingDecision::FocusChanged;
             if (value.focus) focus_ = value.focus;
@@ -192,6 +198,28 @@ public:
         if (!value.safe_focus) return PendingDecision::UnsafeInteraction;
         if (focus_ && value.focus != focus_) return PendingDecision::FocusChanged;
         if (!value.focus) {
+            if (value.fallback_focus != 0 && !value.switching_input_down) {
+                if (fallback_focus_ != value.fallback_focus ||
+                    fallback_input_tick_ != value.input_tick || !value.controls_ready) {
+                    fallback_focus_ = value.fallback_focus;
+                    fallback_input_tick_ = value.input_tick;
+                    fallback_since_ = value.now;
+                    have_idle_ = false;
+                    return PendingDecision::FocusWait;
+                }
+                if (value.now >= fallback_since_ && value.now - fallback_since_ >= 250) {
+                    focus_ = fallback_focus_;
+                    input_tick_ = value.input_tick;
+                    idle_at_ = fallback_since_;
+                    have_idle_ = true;
+                    return PendingDecision::Ready;
+                }
+                have_idle_ = false;
+                return PendingDecision::FocusWait;
+            }
+            fallback_focus_ = 0;
+            fallback_since_ = 0;
+            fallback_input_tick_ = 0;
             have_idle_ = false;
             return PendingDecision::FocusWait;
         }
@@ -213,6 +241,9 @@ public:
     void Reset() {
         queued_at_ = idle_at_ = 0;
         filename_control_ = focus_ = 0;
+        fallback_focus_ = 0;
+        fallback_since_ = 0;
+        fallback_input_tick_ = 0;
         input_tick_ = 0;
         baseline_input_ = 0;
         have_idle_ = false;
@@ -226,6 +257,9 @@ public:
 private:
     uint64_t queued_at_ = 0, idle_at_ = 0;
     uintptr_t filename_control_ = 0, focus_ = 0;
+    uintptr_t fallback_focus_ = 0;
+    uint64_t fallback_since_ = 0;
+    uint32_t fallback_input_tick_ = 0;
     uint32_t input_tick_ = 0, baseline_input_ = 0;
     bool have_idle_ = false, have_filename_ = false, capture_rebased_ = false, switch_rebased_ = false;
     std::wstring filename_;

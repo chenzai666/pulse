@@ -389,7 +389,7 @@ bool UiaBlankPoint(IUIAutomation* automation, HWND toolbar, POINT& point) {
         if (FAILED(walker->GetNextSiblingElement(child.Get(), &next))) return false;
         child = std::move(next);
     }
-    if (child || !count || bounds.right - right < 30) return false;
+    if (child || !count || bounds.right - right < 8) return false;
     point = {right + (bounds.right - right) / 2, bounds.top + (bounds.bottom - bounds.top) / 2};
     RECT client{};
     if (!ScreenToClient(toolbar, &point) || !GetClientRect(toolbar, &client) ||
@@ -453,7 +453,7 @@ bool MsaaBlankPoint(HWND toolbar, POINT& point) {
     LONG current_children = 0;
     if (FAILED(accessible->get_accChildCount(&current_children)) || current_children != children) return false;
     int x = 0, y = 0;
-    if (!folder_link::RightToolbarBlankPoint(client.right, client.bottom, [&](int px, int py) {
+    const auto hit_self = [&](int px, int py) {
         POINT screen{px, py};
         if (!ClientToScreen(toolbar, &screen)) return false;
         for (const auto& child : child_bounds) if (PtInRect(&child, screen)) return false;
@@ -462,7 +462,21 @@ bool MsaaBlankPoint(HWND toolbar, POINT& point) {
         const bool blank = SUCCEEDED(result) && hit.vt == VT_I4 && hit.lVal == CHILDID_SELF;
         VariantClear(&hit);
         return blank;
-    }, x, y)) return false;
+    };
+    if (!folder_link::RightToolbarBlankPoint(client.right, client.bottom, hit_self, x, y)) {
+        LONG max_right = bounds.left;
+        for (const auto& child : child_bounds)
+            max_right = (std::max)(max_right, (std::min)(bounds.right, child.right));
+        if (bounds.right - max_right < 8) return false;
+        POINT candidate{max_right + (bounds.right - max_right) / 2, bounds.top + (bounds.bottom - bounds.top) / 2};
+        if (!ScreenToClient(toolbar, &candidate) ||
+            candidate.x < 2 || candidate.x + 2 >= client.right ||
+            candidate.y < 0 || candidate.y >= client.bottom) return false;
+        for (const int dx : {-2, 0, 2})
+            if (!hit_self(candidate.x + dx, candidate.y)) return false;
+        x = candidate.x;
+        y = candidate.y;
+    }
     point = {x, y};
     return true;
 }
@@ -487,7 +501,7 @@ struct RestoreFocus {
     ~RestoreFocus() {
         HWND window = reinterpret_cast<HWND>(dialog.window);
         if (!original || !Current(dialog, shared, input_tick, input_filter) || !IsWindow(original_hwnd) ||
-            !IsChild(window, original_hwnd) || !SameThread(original_hwnd, dialog)) return;
+            (original_hwnd != window && !IsChild(window, original_hwnd)) || !SameThread(original_hwnd, dialog)) return;
         GUITHREADINFO current{sizeof(current)};
         if (GetGUIThreadInfo(dialog.thread, &current) && current.hwndFocus &&
             (current.hwndFocus == original_hwnd || current.hwndFocus == band ||
@@ -640,7 +654,7 @@ void Navigate(const WindowIdentity& dialog, const std::wstring& folder,
     GUITHREADINFO info{sizeof(info)};
     if (!GetGUIThreadInfo(dialog.thread, &info) || !info.hwndFocus || info.hwndCapture ||
         (info.flags & (GUI_INMENUMODE | GUI_INMOVESIZE | GUI_POPUPMENUMODE | GUI_SYSTEMMENUMODE)) ||
-        !IsChild(window, info.hwndFocus) || !SameThread(info.hwndFocus, dialog) ||
+        (info.hwndFocus != window && !IsChild(window, info.hwndFocus)) || !SameThread(info.hwndFocus, dialog) ||
         info.hwndFocus == controls.band || IsChild(controls.band, info.hwndFocus)) {
         TraceFolderLink(L"navigate_focus_rejected", info.flags); return;
     }
@@ -651,8 +665,12 @@ void Navigate(const WindowIdentity& dialog, const std::wstring& folder,
     if (FAILED(focus_uia) || !original) { TraceFolderLink(L"navigate_uia_rejected", static_cast<DWORD>(focus_uia)); return; }
     TraceFolderLink(L"navigate_uia_ready");
     POINT point{};
-    if (!BlankPoint(automation, controls.toolbar, point) || !Current(dialog, shared, effective_tick, input_filter)) {
+    DWORD current_reason = 0;
+    if (!BlankPoint(automation, controls.toolbar, point)) {
         TraceFolderLink(L"navigate_blank_rejected", 1); return;
+    }
+    if (!Current(dialog, shared, effective_tick, input_filter, &current_reason)) {
+        TraceFolderLink(L"navigate_blank_rejected", 10 + current_reason); return;
     }
     TraceFolderLink(L"navigate_blank_ready", 1);
     Controls check;
@@ -661,9 +679,14 @@ void Navigate(const WindowIdentity& dialog, const std::wstring& folder,
         TraceFolderLink(L"navigate_controls_rejected", 2); return;
     }
     POINT again{};
-    if (!BlankPoint(automation, check.toolbar, again) || again.x != point.x || again.y != point.y ||
-        !Current(dialog, shared, effective_tick, input_filter) || !FocusIs(dialog.thread, original_focus)) {
+    if (!BlankPoint(automation, check.toolbar, again) || again.x != point.x || again.y != point.y) {
         TraceFolderLink(L"navigate_blank_rejected", 2); return;
+    }
+    if (!Current(dialog, shared, effective_tick, input_filter, &current_reason)) {
+        TraceFolderLink(L"navigate_blank_rejected", 20 + current_reason); return;
+    }
+    if (!FocusIs(dialog.thread, original_focus)) {
+        TraceFolderLink(L"navigate_blank_rejected", 3); return;
     }
     TraceFolderLink(L"navigate_blank_ready", 2);
     RecoverySession recovery(shared->recovery);
@@ -842,6 +865,9 @@ struct Watcher {
         const bool unsettled_focus = safe_focus && info.hwndFocus &&
             IsUnsettledDialogFocus(window, pending_dialog, info.hwndFocus);
         const HWND visible_focus = unsettled_focus ? nullptr : info.hwndFocus;
+        const bool dialog_fallback_focus = unsettled_focus && info.hwndFocus &&
+            (info.hwndFocus == window || IsChild(window, info.hwndFocus)) &&
+            SameThread(info.hwndFocus, pending_dialog);
         bool switching_input_down = false;
         for (const int key : {VK_LBUTTON, VK_RBUTTON, VK_MBUTTON, VK_XBUTTON1, VK_XBUTTON2,
                               VK_CONTROL, VK_SHIFT, VK_MENU, VK_TAB, VK_LWIN, VK_RWIN})
@@ -857,7 +883,8 @@ struct Watcher {
         const auto decision = pending_wait.Observe({GetTickCount64(), effective_tick,
             reinterpret_cast<uintptr_t>(filename_control), reinterpret_cast<uintptr_t>(visible_focus), filename,
             GetForegroundWindow() == window && SameIdentity(pending_dialog),
-            controls_ready, safe_focus, switching_input_down, filename_status, gui_ready, transient_capture});
+            controls_ready, safe_focus, switching_input_down, filename_status, gui_ready, transient_capture,
+            dialog_fallback_focus ? reinterpret_cast<uintptr_t>(info.hwndFocus) : 0});
         using folder_link::PendingDecision;
         if (!baseline_ready_reported && gui_ready && safe_focus && visible_focus &&
             (decision == PendingDecision::InputDebounce || decision == PendingDecision::IdleWait ||

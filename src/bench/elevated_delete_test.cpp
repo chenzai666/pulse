@@ -164,6 +164,27 @@ int wmain(int argc, wchar_t** argv) {
         const bool folder_deleted = SUCCEEDED(result.hr) && result.sources.size() == 1 && result.destinations.empty() && !std::filesystem::exists(root / L"folder");
         if (!folder_deleted) std::cerr << "folder delete hr=0x" << std::hex << static_cast<unsigned long>(result.hr) << std::dec << " successes=" << result.sources.size() << " mutated=" << result.mutated << " cancelled=" << result.cancelled << " folder_exists=" << std::filesystem::exists(root / L"folder") << '\n';
         check(folder_deleted, "permanent folder deletion reports completed root");
+        const auto tree = root / L"tree";
+        std::filesystem::create_directories(tree / L"sub1");
+        std::filesystem::create_directories(tree / L"sub2");
+        for (int i = 0; i < 3; ++i) {
+            { std::ofstream file(tree / L"sub1" / (L"f" + std::to_wstring(i) + L".txt")); file << "payload1"; }
+            { std::ofstream file(tree / L"sub2" / (L"g" + std::to_wstring(i) + L".txt")); file << "payload2"; }
+        }
+        bool monotonic_items = true;
+        bool saw_nonempty_item = false;
+        uint64_t last_items = 0;
+        uint64_t max_items = 0;
+        result = DeleteWithCurrentToken({tree.wstring()}, true, nullptr, cancel,
+            [&](const DeleteProgressSnapshot& snap) {
+                if (snap.completed_items < last_items) monotonic_items = false;
+                last_items = snap.completed_items;
+                if (snap.completed_items > max_items) max_items = snap.completed_items;
+                if (!snap.current_item.empty()) saw_nonempty_item = true;
+            });
+        check(SUCCEEDED(result.hr) && result.sources.size() == 1 && !std::filesystem::exists(tree) &&
+              monotonic_items && saw_nonempty_item && max_items >= 8,
+              "permanent folder tree deletion reports monotonic child item progress");
         std::filesystem::remove_all(root);
     } catch (const std::exception& error) {
         std::cerr << "[FAIL] " << error.what() << '\n'; ++failed;

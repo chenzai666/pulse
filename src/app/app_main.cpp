@@ -969,7 +969,10 @@ LRESULT CALLBACK WndProcImpl(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
             s->ops.SetVerifyCopies(s->appPrefs.verify_copies);
             // Shell dialogs (打开方式…/属性) must be owned by the Pulse window.
             s->ops.SetUiWindow(hwnd);
-            s->ops.Start([notify = ServiceWindow(*s)] { PostMessageW(notify, WM_OPS_NOTIFY, 0, 0); });
+            s->ops.Start([core = &s->core, notify = ServiceWindow(*s)] {
+                if (!core->opsNotifyPending.exchange(true, std::memory_order_acq_rel))
+                    PostMessageW(notify, WM_OPS_NOTIFY, 0, 0);
+            });
             // Drop stages of Pulse processes that are gone (#55).
             app::SweepDropStages(app::DropStageRoot(), false);
             const ops::RecoverySnapshot recovery = s->isolatedTest
@@ -1939,6 +1942,7 @@ LRESULT CALLBACK WndProcImpl(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
 
     case WM_OPS_NOTIFY: {
         if (s) {
+            s->core.opsNotifyPending.store(false, std::memory_order_release);
             ops::OpStatus st = s->ops.Status();
             RecordOperationStatus(*s, st);
             UpdateOperationWindow(*s, true);

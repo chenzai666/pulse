@@ -399,6 +399,54 @@ int main() {
     Check(pending.Observe(observed) == PendingDecision::Expired,
           "held switch input during missing filename cannot extend 1200ms deadline");
 
+    pending.Begin(19000, 101, L"unchanged.txt");
+    observed = {19000, 700, 101, 0, L"unchanged.txt", true, true, true, false,
+                FilenameProbeStatus::Ready, true, false, 999};
+    Check(pending.Observe(observed) == PendingDecision::FocusWait,
+          "fallback dialog focus waits initially");
+    observed.now = 19249;
+    Check(pending.Observe(observed) == PendingDecision::FocusWait,
+          "fallback dialog focus does not dispatch before 250ms");
+    observed.now = 19250;
+    Check(pending.Observe(observed) == PendingDecision::Ready && pending.input_tick() == 700,
+          "settled fallback dialog focus promotes to Ready after 250ms idle");
+
+    pending.Begin(20000, 101, L"unchanged.txt");
+    observed = {20000, 800, 101, 0, L"unchanged.txt", true, true, true, false,
+                FilenameProbeStatus::Ready, true, false, 999};
+    Check(pending.Observe(observed) == PendingDecision::FocusWait,
+          "fallback dialog focus starts wait before child focus arrives");
+    observed.now = 20100; observed.focus = 101; observed.fallback_focus = 0;
+    Check(pending.Observe(observed) == PendingDecision::InputDebounce,
+          "real child focus replaces fallback cleanly and starts debounce");
+    observed.now = 20250;
+    Check(pending.Observe(observed) == PendingDecision::Ready,
+          "real child focus completes debounce after fallback");
+
+    pending.Begin(21000, 101, L"unchanged.txt");
+    observed = {21000, 900, 101, 0, L"unchanged.txt", true, true, true, false,
+                FilenameProbeStatus::Ready, true, false, 999};
+    Check(pending.Observe(observed) == PendingDecision::FocusWait,
+          "fallback dialog focus initializes timer");
+    observed.now = 21200; observed.input_tick = 901;
+    Check(pending.Observe(observed) == PendingDecision::FocusWait,
+          "input change resets fallback settle timer");
+    observed.now = 21350;
+    Check(pending.Observe(observed) == PendingDecision::FocusWait,
+          "fallback does not fire early after input reset");
+    observed.now = 21400; observed.controls_ready = false;
+    Check(pending.Observe(observed) == PendingDecision::FocusWait,
+          "missing controls reset fallback settle timer");
+    observed.now = 21450; observed.controls_ready = true;
+    Check(pending.Observe(observed) == PendingDecision::FocusWait,
+          "controls restored restarts fallback settle timer");
+    observed.now = 21699;
+    Check(pending.Observe(observed) == PendingDecision::FocusWait,
+          "fallback still waits just before 250ms after controls restored");
+    observed.now = 21700;
+    Check(pending.Observe(observed) == PendingDecision::Ready && pending.input_tick() == 901,
+          "fallback dispatches 250ms after controls stabilize");
+
     std::printf("SUMMARY failures=%d\n", failures);
     return failures ? 1 : 0;
 }

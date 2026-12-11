@@ -50,6 +50,7 @@
 #include "update_installer.h"
 #include <windows.h>
 #include <d2d1.h>
+#include <atomic>
 #include <memory>
 #include <mutex>
 #include <queue>
@@ -190,6 +191,7 @@ struct AppCore {
 
     // Stage 1B-1: ops layer (queue + undo), inline rename overlay.
     ops::OpsManager ops;
+    std::atomic<bool> opsNotifyPending{false};
     app::StatusCenterModel statusCenter;
     std::unique_ptr<ui::StatusCenterWindow> statusCenterWindow;
     std::unique_ptr<ui::PropertiesWindow> propertiesWindow;

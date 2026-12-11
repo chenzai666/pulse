@@ -11,6 +11,7 @@ namespace pulse::ops {
 namespace {
 using Microsoft::WRL::ComPtr;
 constexpr HRESULT kCancelled = HRESULT_FROM_WIN32(ERROR_CANCELLED);
+constexpr ULONGLONG kDeleteProgressIntervalMs = 80;
 std::wstring ItemPath(IShellItem* item) {
     PWSTR raw = nullptr;
     if (!item || FAILED(item->GetDisplayName(SIGDN_FILESYSPATH, &raw))) return {};
@@ -39,7 +40,7 @@ std::wstring ErrorText(HRESULT hr) {
 // failure is never interpreted here as permission to invoke permanent deletion.
 class RecycleSink final : public ITransferAdviseSink {
 public:
-    RecycleSink(const std::wstring& source, std::atomic<bool>& cancel, const ShellTransferProgress& progress)
+    RecycleSink(const std::wstring& source, std::atomic<bool>& cancel, const DeleteProgressCallback& progress)
         : source_(source), cancel_(cancel), progress_(progress) {}
     HRESULT failure = S_OK;
     IFACEMETHODIMP QueryInterface(REFIID iid, void** out) override {
@@ -51,7 +52,18 @@ public:
     IFACEMETHODIMP_(ULONG) AddRef() override { return ++refs_; }
     IFACEMETHODIMP_(ULONG) Release() override { const ULONG refs = --refs_; if (!refs) delete this; return refs; }
     IFACEMETHODIMP UpdateProgress(ULONGLONG done, ULONGLONG total, int, int, int, int) override {
-        try { if (progress_) progress_(source_, total ? static_cast<float>(100.0 * static_cast<double>(done) / static_cast<double>(total)) : -1.0f); }
+        try {
+            if (progress_) {
+                const ULONGLONG now = GetTickCount64();
+                if (last_emit_tick_ == 0 || now - last_emit_tick_ >= kDeleteProgressIntervalMs) {
+                    last_emit_tick_ = now;
+                    const float pct = total
+                        ? static_cast<float>(100.0 * static_cast<double>(done) / static_cast<double>(total))
+                        : -1.0f;
+                    progress_(DeleteProgressSnapshot{source_, pct, 0});
+                }
+            }
+        }
         catch (...) { return Fail(E_FAIL); }
         return cancel_.load() ? kCancelled : S_OK;
     }
@@ -66,10 +78,11 @@ private:
     std::atomic<ULONG> refs_{1};
     const std::wstring& source_;
     std::atomic<bool>& cancel_;
-    const ShellTransferProgress& progress_;
+    const DeleteProgressCallback& progress_;
+    ULONGLONG last_emit_tick_ = 0;
 };
 HRESULT RecycleOnly(const std::wstring& source, std::atomic<bool>& cancel,
-                    ShellTransferResult& result, const ShellTransferProgress& progress) {
+                    ShellTransferResult& result, const DeleteProgressCallback& progress) {
     ComPtr<IShellItem> item, parent, bin;
     HRESULT hr = SHCreateItemFromParsingName(path::StripExtendedPathPrefix(source).c_str(), nullptr, IID_PPV_ARGS(&item));
     if (FAILED(hr)) return hr;
@@ -90,7 +103,7 @@ HRESULT RecycleOnly(const std::wstring& source, std::atomic<bool>& cancel,
     bool attempted = false;
     if (cancel.load()) hr = kCancelled;
     else {
-        if (progress) progress(source, -1.0f);
+        if (progress) progress(DeleteProgressSnapshot{source, -1.0f, 0});
         if (cancel.load()) hr = kCancelled;
         else {
             attempted = true;
@@ -108,7 +121,9 @@ HRESULT RecycleOnly(const std::wstring& source, std::atomic<bool>& cancel,
     if (recycled || (attempted && attributes == INVALID_FILE_ATTRIBUTES)) result.mutated = true;
     if ((hr == S_OK || hr == COPYENGINE_S_DONT_PROCESS_CHILDREN) && recycled && missing) {
         result.sources.push_back(source);
-        return FAILED(sink->failure) ? sink->failure : S_OK;
+        const HRESULT outcome = FAILED(sink->failure) ? sink->failure : S_OK;
+        if (SUCCEEDED(outcome) && progress) progress(DeleteProgressSnapshot{source, 100.0f, 1});
+        return outcome;
     }
     if (FAILED(hr)) return hr;
     if (FAILED(sink->failure)) return sink->failure;
@@ -118,12 +133,13 @@ HRESULT RecycleOnly(const std::wstring& source, std::atomic<bool>& cancel,
 class DeleteSink final : public IFileOperationProgressSink {
 public:
     DeleteSink(const std::wstring& original, std::atomic<bool>& cancel,
-               ShellTransferResult& result, const ShellTransferProgress& progress)
+               ShellTransferResult& result, const DeleteProgressCallback& progress)
         : original_(original), cancel_(cancel), result_(result), progress_(progress) {
         const DWORD attributes = GetFileAttributesW(original.c_str());
         directory_ = attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
     }
     bool DeferredDirectory() const { return deferred_directory_; }
+    uint64_t DeletedItems() const noexcept { return deleted_items_; }
     IFACEMETHODIMP QueryInterface(REFIID iid, void** out) override {
         if (!out) return E_POINTER;
         *out = nullptr;
@@ -134,14 +150,20 @@ public:
     IFACEMETHODIMP_(ULONG) Release() override { const ULONG refs = --refs_; if (!refs) delete this; return refs; }
     HRESULT Cancel() const { return cancel_.load() ? kCancelled : S_OK; }
     IFACEMETHODIMP StartOperations() override { return Cancel(); }
-    IFACEMETHODIMP FinishOperations(HRESULT hr) override { NoteFailure(hr); return S_OK; }
+    IFACEMETHODIMP FinishOperations(HRESULT hr) override {
+        NoteFailure(hr);
+        try {
+            if (deleted_items_ > 0 || last_percent_ >= 0.0f) EmitProgress(true);
+        } catch (...) { NoteFailure(E_FAIL); }
+        return S_OK;
+    }
     IFACEMETHODIMP PreDeleteItem(DWORD, IShellItem* item) override {
         if (FAILED(Cancel())) return kCancelled;
         try {
             current_ = ItemPath(item);
             if (path::EqualInsensitive(path::StripExtendedPathPrefix(original_), current_))
                 item->QueryInterface(IID_PPV_ARGS(&root_identity_));
-            if (progress_) progress_(current_, -1.0f);
+            EmitProgress(last_emit_tick_ == 0);
         } catch (...) { NoteFailure(E_OUTOFMEMORY); return E_OUTOFMEMORY; }
         return Cancel();
     }
@@ -162,10 +184,13 @@ public:
             const bool completed_status = hr == S_OK || hr == COPYENGINE_S_DONT_PROCESS_CHILDREN;
             if (completed_status) {
                 result_.mutated = true;
+                ++deleted_items_;
+                if (!from.empty()) current_ = from;
                 if (root && Missing(original_)) {
                     if (result_.sources.empty() || result_.sources.back() != original_)
                         result_.sources.push_back(original_);
                 }
+                EmitProgress(false);
             }
         } catch (...) { NoteFailure(E_OUTOFMEMORY); return E_OUTOFMEMORY; }
         return Cancel();
@@ -179,7 +204,11 @@ public:
     IFACEMETHODIMP PreNewItem(DWORD, IShellItem*, LPCWSTR) override { return E_ACCESSDENIED; }
     IFACEMETHODIMP PostNewItem(DWORD, IShellItem*, LPCWSTR, LPCWSTR, DWORD, HRESULT, IShellItem*) override { return E_ACCESSDENIED; }
     IFACEMETHODIMP UpdateProgress(UINT total, UINT done) override {
-        try { if (progress_) progress_(current_, total ? static_cast<float>(100.0 * done / total) : -1.0f); }
+        try {
+            if (total > 0)
+                last_percent_ = static_cast<float>(100.0 * static_cast<double>(done) / static_cast<double>(total));
+            EmitProgress(false);
+        }
         catch (...) { NoteFailure(E_FAIL); return E_FAIL; }
         return Cancel();
     }
@@ -188,19 +217,29 @@ public:
     IFACEMETHODIMP ResumeTimer() override { return S_OK; }
 private:
     void NoteFailure(HRESULT hr) { if (FAILED(hr) && SUCCEEDED(result_.hr)) result_.hr = hr; }
+    void EmitProgress(bool force) {
+        if (!progress_) return;
+        const ULONGLONG now = GetTickCount64();
+        if (!force && last_emit_tick_ != 0 && now - last_emit_tick_ < kDeleteProgressIntervalMs) return;
+        last_emit_tick_ = now;
+        progress_(DeleteProgressSnapshot{current_, last_percent_, deleted_items_});
+    }
     std::atomic<ULONG> refs_{1};
     const std::wstring& original_;
     bool directory_ = false;
     bool deferred_directory_ = false;
     std::atomic<bool>& cancel_;
     ShellTransferResult& result_;
-    const ShellTransferProgress& progress_;
+    const DeleteProgressCallback& progress_;
     std::wstring current_;
     ComPtr<IUnknown> root_identity_;
+    uint64_t deleted_items_ = 0;
+    float last_percent_ = -1.0f;
+    ULONGLONG last_emit_tick_ = 0;
 };
 }
 ShellTransferResult DeleteWithCurrentToken(const std::vector<std::wstring>& sources,
-    bool permanent, HWND owner, std::atomic<bool>& cancel, ShellTransferProgress progress) {
+    bool permanent, HWND owner, std::atomic<bool>& cancel, DeleteProgressCallback progress) {
     ShellTransferResult result;
     for (const auto& source : sources) {
         if (cancel.load()) { result.hr = kCancelled; result.cancelled = true; break; }
@@ -254,8 +293,11 @@ ShellTransferResult DeleteWithCurrentToken(const std::vector<std::wstring>& sour
             const bool source_missing = Missing(source);
             if (source_missing) result.mutated = true;
             if (SUCCEEDED(result.hr) && !aborted && sink->DeferredDirectory() && source_missing &&
-                (result.sources.empty() || result.sources.back() != source))
+                (result.sources.empty() || result.sources.back() != source)) {
                 result.sources.push_back(source);
+                if (sink->DeletedItems() == 0 && progress)
+                    progress(DeleteProgressSnapshot{source, 100.0f, 1});
+            }
         }
         operation->Unadvise(cookie);
         result.cancelled = cancel.load() || result.hr == kCancelled || result.hr == E_ABORT || result.hr == COPYENGINE_E_USER_CANCELLED;
@@ -268,5 +310,15 @@ ShellTransferResult DeleteWithCurrentToken(const std::vector<std::wstring>& sour
     }
     if (FAILED(result.hr) && !result.cancelled && result.error.empty()) result.error = ErrorText(result.hr);
     return result;
+}
+ShellTransferResult DeleteWithCurrentToken(const std::vector<std::wstring>& sources,
+    bool permanent, HWND owner, std::atomic<bool>& cancel, ShellTransferProgress progress) {
+    DeleteProgressCallback forwarded;
+    if (progress) {
+        forwarded = [cb = std::move(progress)](const DeleteProgressSnapshot& snap) {
+            cb(snap.current_item, snap.percent);
+        };
+    }
+    return DeleteWithCurrentToken(sources, permanent, owner, cancel, std::move(forwarded));
 }
 }

@@ -54,6 +54,18 @@ int main() {
     status.peak_bytes_per_second = status.peak_items_per_second = 0;
     check(pulse::ops::PresentOperationStatus(status).speed_basis == pulse::ops::OpSpeedBasis::None,
           "unknown delete without measurements has no fabricated speed graph");
+    status.percent = 28.5f;
+    status.total_items = 500;
+    status.completed_items = 142;
+    status.items_per_second = 95.0;
+    status.peak_items_per_second = 120.0;
+    status.speed_basis = pulse::ops::OpSpeedBasis::Items;
+    const auto measured_delete = pulse::ops::PresentOperationStatus(status);
+    check(measured_delete.percent == 28.5f && measured_delete.total_items == 500 &&
+          measured_delete.completed_items == 142 && measured_delete.items_per_second == 95.0 &&
+          measured_delete.peak_items_per_second == 120.0 &&
+          measured_delete.speed_basis == pulse::ops::OpSpeedBasis::Items,
+          "measured delete preserves items speed basis and progress");
     for (float invalid : {std::numeric_limits<float>::quiet_NaN(),
                           std::numeric_limits<float>::infinity(), -10.0f}) {
         status.percent = invalid;

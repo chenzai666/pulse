@@ -1,4 +1,4 @@
-#requires -Version 7.2
+﻿#requires -Version 7.2
 param([switch]$ReuseRemovalVerification, [switch]$BuildOnly, [switch]$RecycleValidation, [switch]$OperationProgressValidation, [switch]$ListaryAdapterValidation, [switch]$ListarySearchValidation, [switch]$DriveCapacityValidation, [switch]$UpstreamNavigationValidation)
 $ErrorActionPreference = 'Stop'
 $env:PYTHONUTF8 = '1'
@@ -21,6 +21,7 @@ $allowed = @('.github/workflows/custom-build.yml', '.github/workflows/picker.yml
     'src/bench/listary_search_client_test.cpp', 'src/ui/folder_picker_listary_search.h', 'src/ui/folder_picker_listary_search.cpp',
     'src/ui/folder_picker_listary_search.draw.cpp', 'src/bench/folder_picker_listary_search_test.cpp',
     'src/ops/ops_manager.cpp', 'src/ops/ops_manager.h', 'src/ops/ops_manager_authorized_delete.cpp',
+    'src/ops/elevated_delete.h', 'src/ops/elevated_delete.cpp', 'src/bench/elevated_delete_test.cpp',
     'src/ops/ops_manager_shell_transfer.cpp', 'src/ops/operation_presentation.h', 'src/bench/ops_test_main.cpp',
     'src/bench/operation_presentation_test.cpp', 'src/ui/file_operation_dialog.cpp', 'src/ui/file_operation_dialog.h',
     'src/app/app_state.h', 'src/app/app_navigation.cpp', 'src/app/app_worker.cpp', 'src/app/app_worker.h',
@@ -116,7 +117,7 @@ $skipRuntime = if ($BuildOnly) { 'goto :compile_release' } else { 'rem Run regre
 $recycleOnly = if ($RecycleValidation -or $OperationProgressValidation -or $DriveCapacityValidation) { 'goto :compile_release' } else { 'rem Run dialog policy checks' }
 $navigationTests = @('pulse_enumeration_schedule_test', 'pulse_dir_notify_async_test', 'pulse_link_destination_test',
     'pulse_worker_enum_cancel_test', 'pulse_address_completion_test', 'pulse_pane_drop_test')
-$targets = if ($UpstreamNavigationValidation) { 'pulse ' + ($navigationTests -join ' ') } elseif ($DriveCapacityValidation) { 'pulse pulse_drive_capacity_format_test' } elseif ($ListarySearchValidation) { 'pulse pulse_listary_search_client_test pulse_picker_listary_search_test' } elseif ($ListaryAdapterValidation) { 'pulse pulse_listary_adapter_protocol_test' } elseif ($OperationProgressValidation) { 'pulse pulse_operation_presentation_test' } elseif ($RecycleValidation) { 'pulse pulse_recycle_metadata_test pulse_worker_enum_cancel_test pulse_virtual_worker_consumers_test' } else { 'pulse pulse_native_folder_follow_test' }
+$targets = if ($UpstreamNavigationValidation) { 'pulse ' + ($navigationTests -join ' ') } elseif ($DriveCapacityValidation) { 'pulse pulse_drive_capacity_format_test' } elseif ($ListarySearchValidation) { 'pulse pulse_listary_search_client_test pulse_picker_listary_search_test' } elseif ($ListaryAdapterValidation) { 'pulse pulse_listary_adapter_protocol_test' } elseif ($OperationProgressValidation) { 'pulse pulse_operation_presentation_test pulse_elevated_delete_test' } elseif ($RecycleValidation) { 'pulse pulse_recycle_metadata_test pulse_worker_enum_cancel_test pulse_virtual_worker_consumers_test' } else { 'pulse pulse_native_folder_follow_test' }
 @"
 @echo off
 call "$vcvars"
@@ -191,8 +192,13 @@ if ($DriveCapacityValidation) {
     if ($LASTEXITCODE) { throw '磁盘容量格式检查失败' }
 }
 if ($OperationProgressValidation) {
-    & (Join-Path $taskBuild 'pulse_operation_presentation_test.exe') *> (Join-Path $galleryOutput 'operation-progress.log')
-    if ($LASTEXITCODE) { throw '操作进度定向回归失败' }
+    foreach ($case in @('pulse_operation_presentation_test', 'pulse_elevated_delete_test')) {
+        $caseLog = Join-Path $galleryOutput ($case + '.log')
+        & (Join-Path $taskBuild ($case + '.exe')) *> $caseLog
+        $exit = $LASTEXITCODE
+        Get-Content -LiteralPath $caseLog
+        if ($exit) { throw "操作进度定向回归失败：$case" }
+    }
 }
 if ($RecycleValidation) {
     New-Item -ItemType Directory -Path (Join-Path $taskRepo 'bench_data') -Force | Out-Null
