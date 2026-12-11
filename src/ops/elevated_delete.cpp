@@ -132,11 +132,15 @@ HRESULT RecycleOnly(const std::wstring& source, std::atomic<bool>& cancel,
 }
 class DeleteSink final : public IFileOperationProgressSink {
 public:
-    DeleteSink(const std::wstring& original, std::atomic<bool>& cancel,
+    DeleteSink(const std::wstring& original, IShellItem* root_item, std::atomic<bool>& cancel,
                ShellTransferResult& result, const DeleteProgressCallback& progress)
-        : original_(original), cancel_(cancel), result_(result), progress_(progress) {
+        : original_(original), root_item_(root_item), cancel_(cancel), result_(result), progress_(progress) {
         const DWORD attributes = GetFileAttributesW(original.c_str());
         directory_ = attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+        canonical_original_ = ItemPath(root_item);
+        if (canonical_original_.empty())
+            canonical_original_ = path::StripExtendedPathPrefix(original_);
+        if (root_item_) root_item_->QueryInterface(IID_PPV_ARGS(&root_identity_));
     }
     bool DeferredDirectory() const { return deferred_directory_; }
     uint64_t DeletedItems() const noexcept { return deleted_items_; }
@@ -161,7 +165,7 @@ public:
         if (FAILED(Cancel())) return kCancelled;
         try {
             current_ = ItemPath(item);
-            if (path::EqualInsensitive(path::StripExtendedPathPrefix(original_), current_))
+            if (!root_identity_ && IsRoot(item, current_))
                 item->QueryInterface(IID_PPV_ARGS(&root_identity_));
             EmitProgress(last_emit_tick_ == 0);
         } catch (...) { NoteFailure(E_OUTOFMEMORY); return E_OUTOFMEMORY; }
@@ -171,10 +175,7 @@ public:
         NoteFailure(hr);
         try {
             const auto from = ItemPath(item);
-            ComPtr<IUnknown> identity;
-            if (item) item->QueryInterface(IID_PPV_ARGS(&identity));
-            const bool root = path::EqualInsensitive(path::StripExtendedPathPrefix(original_), from) ||
-                (root_identity_ && identity.Get() == root_identity_.Get());
+            const bool root = IsRoot(item, from);
             // The filesystem provider reports NOT_HANDLED for a directory
             // before deleting its children. It is not a completion callback;
             // only the final successful operation plus absence can confirm it.
@@ -217,6 +218,21 @@ public:
     IFACEMETHODIMP ResumeTimer() override { return S_OK; }
 private:
     void NoteFailure(HRESULT hr) { if (FAILED(hr) && SUCCEEDED(result_.hr)) result_.hr = hr; }
+    bool IsRoot(IShellItem* item, const std::wstring& item_path) const {
+        if (!item_path.empty() &&
+            (path::EqualInsensitive(path::StripExtendedPathPrefix(original_), item_path) ||
+             path::EqualInsensitive(canonical_original_, item_path))) {
+            return true;
+        }
+        if (!item) return false;
+        ComPtr<IUnknown> identity;
+        if (SUCCEEDED(item->QueryInterface(IID_PPV_ARGS(&identity))) &&
+            root_identity_ && identity.Get() == root_identity_.Get()) {
+            return true;
+        }
+        int order = 1;
+        return root_item_ && SUCCEEDED(root_item_->Compare(item, SICHINT_CANONICAL, &order)) && order == 0;
+    }
     void EmitProgress(bool force) {
         if (!progress_) return;
         const ULONGLONG now = GetTickCount64();
@@ -226,6 +242,8 @@ private:
     }
     std::atomic<ULONG> refs_{1};
     const std::wstring& original_;
+    std::wstring canonical_original_;
+    ComPtr<IShellItem> root_item_;
     bool directory_ = false;
     bool deferred_directory_ = false;
     std::atomic<bool>& cancel_;
@@ -277,7 +295,7 @@ ShellTransferResult DeleteWithCurrentToken(const std::vector<std::wstring>& sour
         result.hr = SHCreateItemFromParsingName(path::StripExtendedPathPrefix(source).c_str(), nullptr, IID_PPV_ARGS(&item));
         if (FAILED(result.hr)) break;
         ComPtr<DeleteSink> sink;
-        sink.Attach(new (std::nothrow) DeleteSink(source, cancel, result, progress));
+        sink.Attach(new (std::nothrow) DeleteSink(source, item.Get(), cancel, result, progress));
         if (!sink) { result.hr = E_OUTOFMEMORY; break; }
         DWORD cookie = 0;
         result.hr = operation->Advise(sink.Get(), &cookie);

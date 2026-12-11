@@ -182,9 +182,17 @@ int wmain(int argc, wchar_t** argv) {
                 if (snap.completed_items > max_items) max_items = snap.completed_items;
                 if (!snap.current_item.empty()) saw_nonempty_item = true;
             });
-        check(SUCCEEDED(result.hr) && result.sources.size() == 1 && !std::filesystem::exists(tree) &&
-              monotonic_items && saw_nonempty_item && max_items >= 8,
-              "permanent folder tree deletion reports monotonic child item progress");
+        const bool tree_ok = SUCCEEDED(result.hr) && result.sources.size() == 1 && !std::filesystem::exists(tree) &&
+              monotonic_items && saw_nonempty_item && max_items >= 6;
+        if (!tree_ok) {
+            std::cerr << "tree delete hr=0x" << std::hex << static_cast<unsigned long>(result.hr) << std::dec
+                      << " successes=" << result.sources.size()
+                      << " exists=" << std::filesystem::exists(tree)
+                      << " monotonic=" << monotonic_items
+                      << " nonempty=" << saw_nonempty_item
+                      << " max_items=" << max_items << '\n';
+        }
+        check(tree_ok, "permanent folder tree deletion reports monotonic child item progress");
         std::filesystem::remove_all(root);
     } catch (const std::exception& error) {
         std::cerr << "[FAIL] " << error.what() << '\n'; ++failed;

@@ -57,7 +57,8 @@ public:
 
     void Start(const std::vector<std::wstring>& sources) {
         Stop();
-        counted_items_.store(static_cast<uint64_t>(sources.size()), std::memory_order_relaxed);
+        min_items_.store(static_cast<uint64_t>(sources.size()), std::memory_order_relaxed);
+        counted_items_.store(0, std::memory_order_relaxed);
         completed_.store(false, std::memory_order_release);
         cancel_.store(false, std::memory_order_release);
         active_.store(true, std::memory_order_release);
@@ -71,7 +72,10 @@ public:
 
     bool Active() const noexcept { return active_.load(std::memory_order_acquire); }
     bool Completed() const noexcept { return completed_.load(std::memory_order_acquire); }
-    uint64_t Count() const noexcept { return counted_items_.load(std::memory_order_relaxed); }
+    uint64_t Count() const noexcept {
+        return (std::max)(counted_items_.load(std::memory_order_relaxed),
+                          min_items_.load(std::memory_order_relaxed));
+    }
 
 private:
     void Run(const std::vector<std::wstring>& sources) {
@@ -82,6 +86,7 @@ private:
             if (attrs == INVALID_FILE_ATTRIBUTES ||
                 (attrs & FILE_ATTRIBUTE_DIRECTORY) == 0 ||
                 (attrs & FILE_ATTRIBUTE_REPARSE_POINT) != 0) {
+                counted_items_.fetch_add(1, std::memory_order_relaxed);
                 continue;
             }
             queue.push_back(source);
@@ -92,20 +97,28 @@ private:
                 const HANDLE find = FindFirstFileExW(
                     ExtendedSearchPattern(dir).c_str(), FindExInfoBasic, &data,
                     FindExSearchNameMatch, nullptr, FIND_FIRST_EX_LARGE_FETCH);
-                if (find == INVALID_HANDLE_VALUE) continue;
+                if (find == INVALID_HANDLE_VALUE) {
+                    counted_items_.fetch_add(1, std::memory_order_relaxed);
+                    continue;
+                }
+                bool has_children = false;
                 do {
                     if (data.cFileName[0] == L'.' &&
                         (data.cFileName[1] == L'\0' ||
                          (data.cFileName[1] == L'.' && data.cFileName[2] == L'\0'))) {
                         continue;
                     }
-                    counted_items_.fetch_add(1, std::memory_order_relaxed);
+                    has_children = true;
                     if ((data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0 &&
                         (data.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) == 0) {
                         queue.push_back(JoinChildPath(dir, data.cFileName));
+                    } else {
+                        counted_items_.fetch_add(1, std::memory_order_relaxed);
                     }
                 } while (!cancel_.load(std::memory_order_relaxed) && FindNextFileW(find, &data));
                 FindClose(find);
+                if (!has_children && !cancel_.load(std::memory_order_relaxed))
+                    counted_items_.fetch_add(1, std::memory_order_relaxed);
             }
         }
         if (!cancel_.load(std::memory_order_relaxed))
@@ -113,6 +126,7 @@ private:
     }
 
     std::atomic<uint64_t> counted_items_{0};
+    std::atomic<uint64_t> min_items_{0};
     std::atomic<bool> completed_{false};
     std::atomic<bool> cancel_{false};
     std::atomic<bool> active_{false};
