@@ -198,9 +198,9 @@ public:
         if (!value.safe_focus) return PendingDecision::UnsafeInteraction;
         if (focus_ && value.focus != focus_) return PendingDecision::FocusChanged;
         if (!value.focus) {
-            if (value.fallback_focus != 0 && !value.switching_input_down) {
+            if (value.fallback_focus != 0 && !value.switching_input_down && value.controls_ready) {
                 if (fallback_focus_ != value.fallback_focus ||
-                    fallback_input_tick_ != value.input_tick || !value.controls_ready) {
+                    fallback_input_tick_ != value.input_tick) {
                     fallback_focus_ = value.fallback_focus;
                     fallback_input_tick_ = value.input_tick;
                     fallback_since_ = value.now;
