@@ -1180,11 +1180,13 @@ void StartLoadingPath(AppState& s, app::Tab& tab, const std::wstring& path, Path
     tab.search_content_active = false;
     tab.search_content_stopped = false;
     tab.search_snippets.reset();
-    if (!edition::kCustom && reason == PathLoadReason::History && app::RestoreContentNavigation(tab)) {
-        s.scrollTargetY = tab.scroll_y;
-        s.scrollAnimating = false;
-        SyncVisibleWatches(s);
-        return;
+    if constexpr (!edition::kCustom) {
+        if (reason == PathLoadReason::History && app::RestoreContentNavigation(tab)) {
+            s.scrollTargetY = tab.scroll_y;
+            s.scrollAnimating = false;
+            SyncVisibleWatches(s);
+            return;
+        }
     }
     if (fs::IsVirtualPath(normalized)) {
         LoadVirtualView(s, tab, normalized, reason);

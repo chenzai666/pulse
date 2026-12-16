@@ -883,21 +883,23 @@ LRESULT CALLBACK WndProcImpl(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
         ApplyAccentFromPrefs(*s, true);
         ApplyAppWindowChrome(*s);
         if (init_core) {
-            bool selection_fixture = false;
+            if constexpr (!edition::kCustom) {
+                bool selection_fixture = false;
 #ifdef PULSE_WITH_SELFTEST
-            wchar_t fixture_scope[32]{};
-            selection_fixture = s->isolatedTest && GetEnvironmentVariableW(L"PULSE_TEST_DATA_DIR", nullptr, 0) &&
-                GetEnvironmentVariableW(L"PULSE_TEST_P1_SCOPE", fixture_scope, ARRAYSIZE(fixture_scope)) &&
-                (wcscmp(fixture_scope, L"selection") == 0 || wcscmp(fixture_scope, L"menu") == 0 ||
-                 wcscmp(fixture_scope, L"layout") == 0);
+                wchar_t fixture_scope[32]{};
+                selection_fixture = s->isolatedTest && GetEnvironmentVariableW(L"PULSE_TEST_DATA_DIR", nullptr, 0) &&
+                    GetEnvironmentVariableW(L"PULSE_TEST_P1_SCOPE", fixture_scope, ARRAYSIZE(fixture_scope)) &&
+                    (wcscmp(fixture_scope, L"selection") == 0 || wcscmp(fixture_scope, L"menu") == 0 ||
+                     wcscmp(fixture_scope, L"layout") == 0);
 #endif
-            if (!edition::kCustom && !selection_fixture) {
-                const HWND service_window = ServiceWindow(*s);
-                s->index.Start(service_window, WM_INDEX_NOTIFY, WM_INDEX_SEARCH);
-                StartChangeTracking(*s);
-                s->networkIndex.Start(service_window, WM_NETWORK_INDEX_NOTIFY, WM_NETWORK_INDEX_SEARCH);
-                s->contentSearch.Start(service_window, WM_CONTENT_SEARCH, s->contentIndexObserver ? index::ContentAgentMode::Observer : index::ContentAgentMode::Instant);
-                s->duplicateSearch.Start(service_window, WM_DUPLICATE_SCAN, false);
+                if (!selection_fixture) {
+                    const HWND service_window = ServiceWindow(*s);
+                    s->index.Start(service_window, WM_INDEX_NOTIFY, WM_INDEX_SEARCH);
+                    StartChangeTracking(*s);
+                    s->networkIndex.Start(service_window, WM_NETWORK_INDEX_NOTIFY, WM_NETWORK_INDEX_SEARCH);
+                    s->contentSearch.Start(service_window, WM_CONTENT_SEARCH, s->contentIndexObserver ? index::ContentAgentMode::Observer : index::ContentAgentMode::Instant);
+                    s->duplicateSearch.Start(service_window, WM_DUPLICATE_SCAN, false);
+                }
             }
             s->settings.SetServiceInstalled(!edition::kCustom && s->index.ServiceInstalled());
             app::SettingsController::UiCallbacks settings_callbacks;
@@ -1506,7 +1508,7 @@ LRESULT CALLBACK WndProcImpl(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
         if (s && wParam == kTimerUi) {
             SyncUiTimerRate(*s, hwnd, IsWindowVisible(hwnd) && !IsIconic(hwnd));
             bool dirty = TickRecentViews(*s);
-            if (!edition::kCustom && TickChangeTracking(*s)) dirty = true;
+            if (TickChangeTracking(*s)) dirty = true;
             static bool folderSizeResortWaiting = false;
             if (s->folderSizes.TakeChanged()) {
                 dirty = true;

@@ -2097,51 +2097,49 @@ void ShowOmnibar(AppState& s, OmnibarMode mode) {
 
     const bool project_only = mode == OmnibarMode::Project;
     auto rebuild = [&s, project_only](const std::wstring& query) {
-        const auto parsed = app::ParseOmnibarQuery(query, project_only);
         s.paletteQuery = query;
-        bool folders_only = parsed.kind == app::OmnibarQuery::Kind::Project;
-        std::wstring prefix;
-        if (parsed.kind == app::OmnibarQuery::Kind::Project) {
-            folders_only = true;
-            prefix = ProjectSearchRoot(s);
-        }
-        const bool run_search = !edition::kCustom && parsed.kind != app::OmnibarQuery::Kind::Command &&
-                                (!parsed.needle.empty() || project_only) &&
-                                (parsed.kind == app::OmnibarQuery::Kind::Search ||
-                                 !app::LooksLikeFilesystemPath(parsed.needle));
-        const auto compiled = index::ParseQuery(parsed.needle);
-        const std::wstring filename_needle = index::FilenameQueryText(parsed.needle);
-        const bool skip_live = compiled.content.present() && filename_needle.empty() &&
-                               compiled.path_prefix.empty() && !index::QueryHasExtFilter(compiled) &&
-                               !index::QueryHasNameFilter(compiled) && !index::QueryHasFolderFilter(compiled);
-        if (run_search && !skip_live) {
-            const bool same = parsed.needle == s.paletteIssuedNeedle &&
-                              prefix == s.paletteIssuedPrefix &&
-                              folders_only == s.paletteIssuedFolders;
-            if (!same) {
-                s.paletteIssuedNeedle = parsed.needle;
-                s.paletteIssuedPrefix = prefix;
-                s.paletteIssuedFolders = folders_only;
+        if constexpr (!edition::kCustom) {
+            const auto parsed = app::ParseOmnibarQuery(query, project_only);
+            const bool folders_only = parsed.kind == app::OmnibarQuery::Kind::Project;
+            const std::wstring prefix = folders_only ? ProjectSearchRoot(s) : std::wstring{};
+            const bool run_search = parsed.kind != app::OmnibarQuery::Kind::Command &&
+                                    (!parsed.needle.empty() || project_only) &&
+                                    (parsed.kind == app::OmnibarQuery::Kind::Search ||
+                                     !app::LooksLikeFilesystemPath(parsed.needle));
+            const auto compiled = index::ParseQuery(parsed.needle);
+            const std::wstring filename_needle = index::FilenameQueryText(parsed.needle);
+            const bool skip_live = compiled.content.present() && filename_needle.empty() &&
+                                   compiled.path_prefix.empty() && !index::QueryHasExtFilter(compiled) &&
+                                   !index::QueryHasNameFilter(compiled) && !index::QueryHasFolderFilter(compiled);
+            if (run_search && !skip_live) {
+                const bool same = parsed.needle == s.paletteIssuedNeedle &&
+                                  prefix == s.paletteIssuedPrefix &&
+                                  folders_only == s.paletteIssuedFolders;
+                if (!same) {
+                    s.paletteIssuedNeedle = parsed.needle;
+                    s.paletteIssuedPrefix = prefix;
+                    s.paletteIssuedFolders = folders_only;
+                    s.paletteHits.clear();
+                    s.paletteTotal = 0;
+                    s.paletteSearching = true;
+                    index::Query q;
+                    q.needle = filename_needle.empty() ? parsed.needle : filename_needle;
+                    q.path_prefix = prefix.empty() ? compiled.path_prefix : prefix;
+                    q.folders_only = folders_only;
+                    q.limit = 24;
+                    q.rank = true;
+                    s.paletteSearchId = ++s.nextIndexReq;
+                    DispatchIndexSearch(s, q, s.paletteSearchId);
+                }
+            } else {
+                s.paletteSearchId = ++s.nextIndexReq; // Invalidate results from the previous mode.
+                s.paletteIssuedNeedle.clear();
+                s.paletteIssuedPrefix.clear();
+                s.paletteIssuedFolders = false;
                 s.paletteHits.clear();
                 s.paletteTotal = 0;
-                s.paletteSearching = true;
-                index::Query q;
-                q.needle = filename_needle.empty() ? parsed.needle : filename_needle;
-                q.path_prefix = prefix.empty() ? compiled.path_prefix : prefix;
-                q.folders_only = folders_only;
-                q.limit = 24;
-                q.rank = true;
-                s.paletteSearchId = ++s.nextIndexReq;
-                DispatchIndexSearch(s, q, s.paletteSearchId);
+                s.paletteSearching = false;
             }
-        } else {
-            s.paletteSearchId = ++s.nextIndexReq; // Invalidate results from the previous mode.
-            s.paletteIssuedNeedle.clear();
-            s.paletteIssuedPrefix.clear();
-            s.paletteIssuedFolders = false;
-            s.paletteHits.clear();
-            s.paletteTotal = 0;
-            s.paletteSearching = false;
         }
         const std::wstring current = ActiveTab(s) ? ActiveTab(s)->current_path : L"";
         auto items = app::BuildCommandPalette(query, s.places.RecentFolderPaths(), s.paletteHits,

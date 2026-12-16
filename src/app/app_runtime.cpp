@@ -1658,8 +1658,10 @@ static std::wstring ContextStatusHint(AppState& s, StatusHintAction& action) {
     const int selected = tab->SelectedCount();
     if (s.filterEditing && !s.filterSelectMode) {
         // While typing a filter the selection may be hidden; explain the filter instead.
-        if (!edition::kCustom && !tab->current_path.empty() && !fs::IsVirtualPath(tab->current_path))
-            action = StatusHintAction::SearchSubfolders;
+        if constexpr (!edition::kCustom) {
+            if (!tab->current_path.empty() && !fs::IsVirtualPath(tab->current_path))
+                action = StatusHintAction::SearchSubfolders;
+        }
         return l10n::Get(I::HintFiltering);
     }
     if (selected >= 2) {
@@ -1679,8 +1681,10 @@ static std::wstring ContextStatusHint(AppState& s, StatusHintAction& action) {
     }
     if (!tab->filter_text.empty() && !s.filterSelectMode) {
         // Pane filter vs. search: say that subfolders are not included.
-        if (!edition::kCustom && !tab->current_path.empty() && !fs::IsVirtualPath(tab->current_path))
-            action = StatusHintAction::SearchSubfolders;
+        if constexpr (!edition::kCustom) {
+            if (!tab->current_path.empty() && !fs::IsVirtualPath(tab->current_path))
+                action = StatusHintAction::SearchSubfolders;
+        }
         return l10n::Get(I::HintFiltering);
     }
     if (kind == L"search") {

@@ -270,7 +270,8 @@ std::wstring RecentChangesMenuPath(const Tab& tab, bool background) {
 
 void AppendRecentChangesCommand(std::vector<ui::FluentMenuItem>& items,
                                 const std::wstring& path) {
-    if (edition::kCustom || path.empty() || fs::IsVirtualPath(path)) return;
+    if constexpr (edition::kCustom) return;
+    if (path.empty() || fs::IsVirtualPath(path)) return;
     auto item = Item(CmdViewRecentChanges, l10n::Get(l10n::StringId::ChangeView).c_str(), L"\xE81C");
     // Where the settings preview shows it (builtin_menu_items.cpp): right
     // after the cut / copy / delete / rename strip on an item, right above

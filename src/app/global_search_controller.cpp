@@ -24,14 +24,16 @@ bool HotkeyAllowed(const AppState& s) {
 
 void ApplyGlobalSearchSettings(AppState& s) {
     if (!HotkeyAllowed(s)) return;
-    const bool enabled = !edition::kCustom && s.appPrefs.global_search_enabled;
-    const bool ok = s.globalSearchHotkey.Update(ServiceWindow(s), enabled,
-        s.appPrefs.global_search_modifiers, s.appPrefs.global_search_key);
-    s.settings.SetGlobalSearchError(ok ? std::wstring{} : l10n::Get(
-        s.globalSearchHotkey.Error() == ERROR_HOTKEY_ALREADY_REGISTERED
-            ? l10n::StringId::GlobalSearchConflict : l10n::StringId::GlobalSearchRegisterFailed));
-    if (!enabled || !ok) {
-        s.globalSearchWindow.Hide();
+    if constexpr (!edition::kCustom) {
+        const bool enabled = s.appPrefs.global_search_enabled;
+        const bool ok = s.globalSearchHotkey.Update(ServiceWindow(s), enabled,
+            s.appPrefs.global_search_modifiers, s.appPrefs.global_search_key);
+        s.settings.SetGlobalSearchError(ok ? std::wstring{} : l10n::Get(
+            s.globalSearchHotkey.Error() == ERROR_HOTKEY_ALREADY_REGISTERED
+                ? l10n::StringId::GlobalSearchConflict : l10n::StringId::GlobalSearchRegisterFailed));
+        if (!enabled || !ok) {
+            s.globalSearchWindow.Hide();
+        }
     }
     s.tray_controller.SetVisible(WantsTrayIcon(s, s.hidden_to_tray));
     InvalidateRect(s.hwnd, nullptr, FALSE);

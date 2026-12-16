@@ -899,7 +899,8 @@ void SettingsController::ChangeTrackingDays(int days) {
 }
 
 bool SettingsController::CaptureGlobalSearchHotkey(uint32_t key, uint32_t modifiers) {
-    if (edition::kCustom || !global_search_capturing_) return false;
+    if constexpr (edition::kCustom) return false;
+    if (!global_search_capturing_) return false;
     if (key == VK_ESCAPE) { CancelGlobalSearchHotkeyCapture(); return true; }
     if (key == VK_CONTROL || key == VK_MENU || key == VK_SHIFT || key == VK_LWIN || key == VK_RWIN ||
         (key >= VK_LSHIFT && key <= VK_RMENU)) return true;

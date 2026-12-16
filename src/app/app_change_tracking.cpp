@@ -184,7 +184,11 @@ void LoadChangeView(AppState& s, app::Tab& tab, const std::wstring& root, bool a
         tab.change_cursor = 0;
         tab.scroll_y = 0;
     }
-    if (edition::kCustom || !s.appPrefs.change_tracking_enabled) { tab.loading = false; return; }
+    if constexpr (edition::kCustom) {
+        tab.loading = false;
+        return;
+    }
+    if (!s.appPrefs.change_tracking_enabled) { tab.loading = false; return; }
     tab.loading = true;
     const auto request = ++s.changes.next_request;
     std::erase_if(s.changes.details, [&](const auto& item) { return item.second.tab == &tab; });

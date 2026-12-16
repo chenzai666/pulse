@@ -3,7 +3,6 @@
 #include <objbase.h>
 #include <shellapi.h>
 #include <shlobj.h>
-#include <memory>
 
 namespace pulse {
 namespace {
@@ -25,15 +24,18 @@ bool OpenSearchStartEntry(HWND owner, decltype(&SHParseDisplayName) parse,
     // Resolve the registered search shortcut so Windows supplies its own launch arguments.
     PIDLIST_ABSOLUTE parsed = nullptr;
     const auto result = parse(kWinShunSearchStartEntry, nullptr, &parsed, 0, nullptr);
-    const std::unique_ptr<ITEMIDLIST_ABSOLUTE, decltype(&CoTaskMemFree)> item(parsed, CoTaskMemFree);
-    if (FAILED(result) || !item) return false;
+    struct ParsedItem {
+        PIDLIST_ABSOLUTE id;
+        ~ParsedItem() { if (id) ILFree(id); }
+    } item{parsed};
+    if (FAILED(result) || !item.id) return false;
 
     SHELLEXECUTEINFOW launch{};
     launch.cbSize = sizeof(launch);
     launch.fMask = SEE_MASK_INVOKEIDLIST | SEE_MASK_FLAG_NO_UI | SEE_MASK_NOASYNC;
     launch.hwnd = owner;
     launch.lpVerb = L"open";
-    launch.lpIDList = item.get();
+    launch.lpIDList = item.id;
     launch.nShow = SW_SHOWNORMAL;
     return execute(&launch) != FALSE;
 }

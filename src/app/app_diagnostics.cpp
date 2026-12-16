@@ -33,9 +33,11 @@ bool ExportAppDiagnostics(const std::wstring& destination, bool include_service,
         if (!fs::create_directory(options.destination)) return false;
         const bool user_ok = diagnostics::Export(options, &error);
         bool service_ok = false;
-        if (!edition::kCustom && include_service) {
-            const auto service_dir = fs::path(destination) / L"IndexService";
-            service_ok = fs::create_directory(service_dir) && index::IndexClient::ExportDiagnosticsElevated(service_dir.wstring(), include_dumps);
+        if constexpr (!edition::kCustom) {
+            if (include_service) {
+                const auto service_dir = fs::path(destination) / L"IndexService";
+                service_ok = fs::create_directory(service_dir) && index::IndexClient::ExportDiagnosticsElevated(service_dir.wstring(), include_dumps);
+            }
         }
         std::ofstream summary(fs::path(destination) / L"feedback-summary.txt", std::ios::binary);
         summary << "Pulse diagnostic feedback package\r\n\r\nUser logs: " << (user_ok ? "exported" : "partial or unavailable")
