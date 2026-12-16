@@ -174,9 +174,13 @@ int CaptureHomeWidgets(const std::filesystem::path& directory, std::ofstream& lo
             layout=ui::MakeSettingsLayout(vm,bounds,scale,state->renderer.TitleBarHeight(),28*scale,&painter);
             for(int i=0;i<ui::kSettingsSidebarSectionCount;++i) {
                 const auto r=layout.sidebar_section_row[i];
+                if (!ui::SettingsSidebarSectionVisible(i)) {
+                    check(r.bottom == r.top, "隐藏的已保存搜索不占设置行");
+                    continue;
+                }
                 const auto hit=state->renderer.HitTest(vm,bounds,r.right-38*scale,(r.top+r.bottom)/2);
                 check(hit.region==ui::HitTestResult::SettingsToggle && hit.index==ui::kSettingsSidebarToggleBase+i,
-                    "八个侧边栏开关真实命中与分组标识一致");
+                    "可见侧边栏开关真实命中与分组标识一致");
             }
             check(layout.sidebar_sections_card.top>=layout.home_widgets_card.bottom,"侧边栏设置与主页设置没有重叠");
             dc->BeginDraw();state->renderer.Render(vm,bounds,ui::MakeTheme(dark,ui::HexColor(0x0078D4)));

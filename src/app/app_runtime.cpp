@@ -1658,7 +1658,7 @@ static std::wstring ContextStatusHint(AppState& s, StatusHintAction& action) {
     const int selected = tab->SelectedCount();
     if (s.filterEditing && !s.filterSelectMode) {
         // While typing a filter the selection may be hidden; explain the filter instead.
-        if (!tab->current_path.empty() && !fs::IsVirtualPath(tab->current_path))
+        if (!edition::kCustom && !tab->current_path.empty() && !fs::IsVirtualPath(tab->current_path))
             action = StatusHintAction::SearchSubfolders;
         return l10n::Get(I::HintFiltering);
     }
@@ -1679,7 +1679,7 @@ static std::wstring ContextStatusHint(AppState& s, StatusHintAction& action) {
     }
     if (!tab->filter_text.empty() && !s.filterSelectMode) {
         // Pane filter vs. search: say that subfolders are not included.
-        if (!tab->current_path.empty() && !fs::IsVirtualPath(tab->current_path))
+        if (!edition::kCustom && !tab->current_path.empty() && !fs::IsVirtualPath(tab->current_path))
             action = StatusHintAction::SearchSubfolders;
         return l10n::Get(I::HintFiltering);
     }
@@ -1800,6 +1800,7 @@ void HandleTeachButton(AppState& s, int button) {
 }
 
 void SearchFilterInSubfolders(AppState& s) {
+    if (edition::kCustom) return;
     app::Tab* tab = ActiveTab(s);
     if (!tab || tab->current_path.empty() || fs::IsVirtualPath(tab->current_path)) return;
     std::wstring text = tab->filter_text;
@@ -2566,7 +2567,8 @@ std::wstring TooltipForHover(AppState& s) {
         if (!tab || s.hoverControlIndex < 0 || s.hoverControlIndex >= static_cast<int>(tab->EntryCount())) return L"";
         return DescribeFolderSize(s, EntryFullPath(*tab, s.hoverControlIndex));
     }
-    case R::AddressSearch: return text(s.appPrefs.show_hints ? I::TipxSearch : I::Search);
+    case R::AddressSearch:
+        return edition::kCustom ? L"Win顺 搜索" : text(s.appPrefs.show_hints ? I::TipxSearch : I::Search);
     case R::AddressSearchScope: {
         const auto* tab = ActiveTab(s);
         const bool current = !s.addressSearching && IsAddressSearchResults(tab)
@@ -2950,6 +2952,7 @@ std::wstring SelectedFullPath(AppState& s) {
 
 void SyncSavedSearchSidebar(AppState& s) {
     s.sidebar.saved_searches.clear();
+    if (edition::kCustom) return;
     const auto& searches = s.savedSearches.items();
     s.sidebar.saved_searches.reserve(searches.size());
     for (size_t i = 0; i < searches.size(); ++i) {

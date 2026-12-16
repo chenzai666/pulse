@@ -204,7 +204,8 @@ float LayoutSettingsGeneral(SettingsLayout& l, const WindowViewModel& vm, float 
     l.home_widgets_card=D2D1::RectF(left,home_top,right,y);
     y+=24*scale; l.sidebar_sections_section=row(28);
     const float sidebar_top=y;
-    for(auto& sidebar_section:l.sidebar_section_row) sidebar_section=row(64);
+    for (int i = 0; i < kSettingsSidebarSectionCount; ++i)
+        if (SettingsSidebarSectionVisible(i)) l.sidebar_section_row[i] = row(64);
     l.sidebar_sections_card=D2D1::RectF(left,sidebar_top,right,y);
     y+=18*scale;
     l.disclosure[0]=row(64);
@@ -231,8 +232,10 @@ float LayoutSettingsGeneral(SettingsLayout& l, const WindowViewModel& vm, float 
             l.hints_reset_button=D2D1::RectF(right-16*scale-rw,l.hints_reset_row.top+16*scale,right-16*scale,l.hints_reset_row.top+48*scale);
         }
         y+=8*scale; l.blank_click_row=row(narrow ? 98.0f : 64.0f); segments(l.blank_click_row,l.blank_click_choice,3,282);
-        y+=8*scale; l.change_tracking_row=row(64);
-        l.change_days_row=row(narrow ? 98.0f : 64.0f); segments(l.change_days_row,l.change_days,3,282);
+        if (!edition::kCustom) {
+            y+=8*scale; l.change_tracking_row=row(64);
+            l.change_days_row=row(narrow ? 98.0f : 64.0f); segments(l.change_days_row,l.change_days,3,282);
+        }
     }
     y+=12*scale; l.footer=row(28); y+=16*scale;
     return y;

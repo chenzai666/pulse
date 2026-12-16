@@ -377,7 +377,6 @@ int RunNativeDialogPicker(HANDLE input, HANDLE output, HANDLE cancelled) {
     NativeFolderFollower follow(parent.get(), request.parent);
     if (follow.Start()) spec.poll_directory = [&] { return follow.Poll(); };
     spec.on_directory_changed = [&](const std::wstring& path) { history.Visit(path); };
-    spec.listary_integration = true;
     spec.initial_submit_error = request.blocked_reason;
     spec.submit_disabled = !request.blocked_reason.empty();
     SubmissionBridge submissions(input, output, parent.get(), cancelled);

@@ -335,6 +335,7 @@ void MainRenderer::DrawSettingsCore(const WindowViewModel& vm, const D2D1_RECT_F
         const wchar_t* sidebar_icons[]={L"\xE8A5",L"\xE8A9",L"\xE721",L"\xE977",L"\xE8EC",L"\xE968",L"\xE753",L"\xE734"};
         static_assert(std::size(sidebar_titles)==kSettingsSidebarSectionCount);
         for(int i=0;i<kSettingsSidebarSectionCount;++i) {
+            if (!SettingsSidebarSectionVisible(i)) continue;
             const auto r=lay.sidebar_section_row[i];
             label(r,sidebar_titles[i],l10n::Pick(L"显示或恢复右键隐藏的侧边栏分组",L"Show or restore a sidebar section hidden from its context menu"),sidebar_icons[i]);
             fluent::ControlState st{};st.checked=(vm.settings_sidebar_hidden&(1u<<i))==0;
@@ -405,9 +406,11 @@ void MainRenderer::DrawSettingsCore(const WindowViewModel& vm, const D2D1_RECT_F
                 const I blank_click[]={I::SettingsBlankClickOff,I::Back,I::Up};const int blank_click_values[]={0,1,2};
                 draw_card(lay.blank_click_row);segmented(lay.blank_click_row,lay.blank_click_choice,blank_click,blank_click_values,vm.settings_blank_click_action,H::SettingsBlankClick,I::SettingsBlankClickBack,I::SettingsBlankClickBackDesc,3,L"\xE72B");
             }
-            draw_card(lay.change_tracking_row);toggle(lay.change_tracking_row,I::SettingsChangeTracking,I::SettingsChangeTrackingDesc,L"\xE823",vm.settings_change_tracking,8);
-            const I days[]={I::ChangeToday,I::ChangeLast3Days,I::ChangeLast7Days};const int day_values[]={1,3,7};
-            draw_card(lay.change_days_row);segmented(lay.change_days_row,lay.change_days,days,day_values,vm.settings_change_days,H::SettingsChangeDays,I::SettingsChangeDays,I::SettingsChangeTrackingDesc);
+            if (!edition::kCustom) {
+                draw_card(lay.change_tracking_row);toggle(lay.change_tracking_row,I::SettingsChangeTracking,I::SettingsChangeTrackingDesc,L"\xE823",vm.settings_change_tracking,8);
+                const I days[]={I::ChangeToday,I::ChangeLast3Days,I::ChangeLast7Days};const int day_values[]={1,3,7};
+                draw_card(lay.change_days_row);segmented(lay.change_days_row,lay.change_days,days,day_values,vm.settings_change_days,H::SettingsChangeDays,I::SettingsChangeDays,I::SettingsChangeTrackingDesc);
+            }
         }
         text(l10n::Get(I::SettingsImmediate),lay.footer,true);
     } else {

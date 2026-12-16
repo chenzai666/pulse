@@ -5,7 +5,7 @@ on:
       drive_capacity_validation:
         type: boolean
         default: false
-      listary_search_validation:
+      winshun_search_validation:
         type: boolean
         default: false
       build_only:
@@ -34,7 +34,7 @@ on:
       drive_capacity_validation:
         type: boolean
         default: false
-      listary_search_validation:
+      winshun_search_validation:
         type: boolean
         default: false
       operation_progress_validation:
@@ -64,15 +64,11 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - uses: actions/setup-dotnet@v4
-        if: inputs.listary_search_validation
-        with:
-          dotnet-version: '8.0.x'
       - name: 构建文件选择窗口及内部选择器
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-        run: ./scripts/build_picker_ci.ps1 -ReuseRemovalVerification:('${{ inputs.reuse_removal_verification }}' -eq 'true') -BuildOnly:('${{ inputs.build_only }}' -eq 'true') -RecycleValidation:('${{ inputs.recycle_validation }}' -eq 'true') -OperationProgressValidation:('${{ inputs.operation_progress_validation }}' -eq 'true') -ListarySearchValidation:('${{ inputs.listary_search_validation }}' -eq 'true') -DriveCapacityValidation:('${{ inputs.drive_capacity_validation }}' -eq 'true') -UpstreamNavigationValidation:('${{ inputs.upstream_navigation_validation }}' -eq 'true')
+        run: ./scripts/build_picker_ci.ps1 -ReuseRemovalVerification:('${{ inputs.reuse_removal_verification }}' -eq 'true') -BuildOnly:('${{ inputs.build_only }}' -eq 'true') -RecycleValidation:('${{ inputs.recycle_validation }}' -eq 'true') -OperationProgressValidation:('${{ inputs.operation_progress_validation }}' -eq 'true') -WinShunSearchValidation:('${{ inputs.winshun_search_validation }}' -eq 'true') -DriveCapacityValidation:('${{ inputs.drive_capacity_validation }}' -eq 'true') -UpstreamNavigationValidation:('${{ inputs.upstream_navigation_validation }}' -eq 'true')
       - name: 制作并发布最新弹窗修复安装包
         if: inputs.publish_release == true
         shell: pwsh
@@ -81,7 +77,7 @@ jobs:
           PICKER_USER_VALIDATION: ${{ inputs.build_only }}
           PULSE_RECYCLE_VALIDATION: ${{ inputs.recycle_validation }}
           PULSE_PROGRESS_VALIDATION: ${{ inputs.operation_progress_validation }}
-          PULSE_LISTARY_SEARCH_VALIDATION: ${{ inputs.listary_search_validation }}
+          PULSE_WINSHUN_SEARCH_VALIDATION: ${{ inputs.winshun_search_validation }}
           PULSE_DRIVE_CAPACITY_VALIDATION: ${{ inputs.drive_capacity_validation }}
           PULSE_UPSTREAM_NAVIGATION_VALIDATION: ${{ inputs.upstream_navigation_validation }}
         run: ./scripts/publish_picker_release.ps1

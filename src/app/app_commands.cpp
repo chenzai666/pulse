@@ -967,6 +967,7 @@ void DispatchMenuCommand(AppState& s, int cmd) {
         break;
     }
     case app::CmdSearchAll: {
+        if (edition::kCustom) { OpenWinShunSearch(s); break; }
         const auto q = app::ParseOmnibarQuery(s.paletteQuery, false);
         if (q.needle.empty()) break;
         NavigateTo(s, app::MakeSearchPath(q.needle));
@@ -1923,6 +1924,7 @@ void ShowToolbarMore(AppState& s) {
 }
 
 void ShowAdvancedSearch(AppState& s, bool require_scope) {
+    if (edition::kCustom) { OpenWinShunSearch(s); return; }
     app::Tab* tab = ActiveTab(s);
     std::wstring current;
     if (tab && !tab->current_path.empty() && !fs::IsVirtualPath(tab->current_path))
@@ -2051,6 +2053,7 @@ void ShowSearchFilterMenu(AppState& s, int chip, RECT control_rect) {
 }
 
 void ShowOmnibar(AppState& s, OmnibarMode mode) {
+    if (edition::kCustom && mode == OmnibarMode::Project) { OpenWinShunSearch(s); return; }
     // Editing a path is navigation, not a palette search with an empty-result row.
     if (mode == OmnibarMode::Path) {
         ShowAddressEditor(s);
@@ -2102,7 +2105,7 @@ void ShowOmnibar(AppState& s, OmnibarMode mode) {
             folders_only = true;
             prefix = ProjectSearchRoot(s);
         }
-        const bool run_search = parsed.kind != app::OmnibarQuery::Kind::Command &&
+        const bool run_search = !edition::kCustom && parsed.kind != app::OmnibarQuery::Kind::Command &&
                                 (!parsed.needle.empty() || project_only) &&
                                 (parsed.kind == app::OmnibarQuery::Kind::Search ||
                                  !app::LooksLikeFilesystemPath(parsed.needle));
@@ -2174,7 +2177,8 @@ void ShowOmnibar(AppState& s, OmnibarMode mode) {
     const auto q = app::ParseOmnibarQuery(s.menu->LastFilterQuery(), project_only);
     if (q.kind == app::OmnibarQuery::Kind::Search) {
         if (!q.needle.empty()) {
-            NavigateTo(s, app::MakeSearchPath(q.needle));
+            if (edition::kCustom) OpenWinShunSearch(s);
+            else NavigateTo(s, app::MakeSearchPath(q.needle));
         }
         return;
     }

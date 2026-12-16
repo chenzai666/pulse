@@ -2134,6 +2134,12 @@ float ReleaseLineHeight(const fluent::Painter* painter, const std::wstring& line
     return h > 0.0f ? h : 20.0f * scale;
 }
 
+// Sidebar rows keep their original IDs for saved section order and visibility.
+inline bool SettingsSidebarSectionVisible(int section) {
+    constexpr int kSavedSearchesSection = 2;
+    return !edition::kCustom || section != kSavedSearchesSection;
+}
+
 #include "settings_layout_sections.h"
 
 

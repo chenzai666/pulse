@@ -59,6 +59,7 @@ void ConfigureContentSort(const app::Tab& tab,index::ContentSearchRequest& reque
 }
 
 void StartIndexedContentSearch(AppState& s, app::Tab& tab, const std::wstring& rest, bool scan) {
+    if (edition::kCustom) return;
     tab.search_content_stopped = false;
     tab.content_subscription_error = ERROR_SUCCESS;
     tab.content_subscription_failure = index::ContentSubscriptionFailure::None;
@@ -125,6 +126,7 @@ void StartIndexedContentSearch(AppState& s, app::Tab& tab, const std::wstring& r
 }
 
 void ShowSearchOptions(AppState& s, bool management) {
+    if (edition::kCustom) return;
     if (management) { OpenSettingsTab(s, 1); return; }
     if (s.searchHistoryOpen) {
         s.searchOptionsPending = true;

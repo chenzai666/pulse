@@ -3,6 +3,7 @@
 #include "../index/content_search_protocol.h"
 #include "search_query.h"
 #include "../common/edition.h"
+#include "global_search_controller.h"
 #include "../common/localization.h"
 #include "../ui/address_search_layout.h"
 #include <algorithm>
@@ -59,6 +60,10 @@ void SaveAddressSearchDraft(AppState& s) {
 
 void FillAddressSearchView(AppState& s, ui::WindowViewModel& vm) {
     FillAddressCompletionView(s, vm);
+    if (edition::kCustom) {
+        vm.address_search_placeholder = L"Win顺 搜索";
+        return;
+    }
     vm.address_search_content = s.addressSearchContent;
     auto* tab = ActiveTab(s);
     if (!s.addressEditing && IsAddressSearchResults(tab)) {
@@ -106,6 +111,7 @@ void ExitAddressSearch(AppState& s) {
 }
 
 void ShowAddressSearch(AppState& s) {
+    if (edition::kCustom) { OpenWinShunSearch(s); return; }
     if (s.addressSearching && s.hwndAddressEdit) {
         SetForegroundWindow(GetAncestor(s.hwndAddressEdit, GA_ROOT));
         SetFocus(s.hwndAddressEdit);
@@ -189,6 +195,7 @@ void FocusSearchResults(AppState& s, bool select_first) {
 }
 
 void BeginSearchEditAt(AppState& s, int x, int y) {
+    if (edition::kCustom) return;
     ShowAddressSearch(s);
     if (!s.addressSearching || !s.hwndAddressEdit) return;
     POINT point{x, y};
@@ -205,6 +212,7 @@ void BeginSearchEditAt(AppState& s, int x, int y) {
 }
 
 void SwitchAddressSearchMode(AppState& s, bool content) {
+    if (edition::kCustom) return;
     if (!s.addressSearching) ShowAddressSearch(s);
     if (s.addressSearchContent == content) return;
     if (s.searchHistoryOpen && s.menu) s.menu->Dismiss();
@@ -241,6 +249,7 @@ void FlushAddressSearch(AppState& s) {
 }
 
 void SubmitAddressSearch(AppState& s, bool live) {
+    if (edition::kCustom) return;
     auto* tab = ActiveTab(s);
     if (!tab) return;
     const int length = GetWindowTextLengthW(s.hwndAddressEdit);
@@ -355,6 +364,7 @@ void SubmitAddressSearch(AppState& s, bool live) {
 }
 
 void ShowAddressSearchScope(AppState& s) {
+    if (edition::kCustom) return;
     if (s.searchHistoryOpen) {
         s.searchScopePending = true;
         if (s.menu) s.menu->Dismiss();
@@ -404,6 +414,7 @@ void ShowAddressSearchScope(AppState& s) {
 }
 
 bool TickAddressSearch(AppState& s, ULONGLONG now) {
+    if (edition::kCustom) return false;
     bool searched = false;
     if (s.searchOptionsPending && !s.searchHistoryOpen && (!s.menu || !s.menu->IsOpen())) {
         s.searchOptionsPending = false;

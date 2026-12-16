@@ -72,8 +72,8 @@ on:
         description: '仅构建 Listary C# 适配器并检查 DLL 加载契约'
         type: boolean
         default: false
-      listary_search_validation:
-        description: '验证 Pulse 底栏的 Listary 本机搜索接口'
+      winshun_search_validation:
+        description: '验证 Win顺 搜索入口与关闭内置索引后的设置导航'
         type: boolean
         default: false
       drive_capacity_validation:
@@ -221,10 +221,10 @@ jobs:
     uses: ./.github/workflows/picker.yml
     with:
       reuse_removal_verification: ${{ inputs.reuse_removal_verification == true }}
-      build_only: ${{ inputs.picker_build_only == true || inputs.upstream_navigation_validation == true }}
+      build_only: ${{ inputs.picker_build_only == true || inputs.upstream_navigation_validation == true || inputs.winshun_search_validation == true }}
       recycle_validation: ${{ inputs.recycle_validation == true }}
       operation_progress_validation: ${{ inputs.operation_progress_validation == true }}
-      listary_search_validation: ${{ inputs.listary_search_validation == true }}
+      winshun_search_validation: ${{ inputs.winshun_search_validation == true }}
       drive_capacity_validation: ${{ inputs.drive_capacity_validation == true }}
       upstream_navigation_validation: ${{ inputs.upstream_navigation_validation == true }}
       publish_release: ${{ inputs.picker_publish_release == true }}

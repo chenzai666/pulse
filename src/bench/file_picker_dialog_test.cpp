@@ -441,6 +441,29 @@ int RunFilePickerDialogTest(int argc, wchar_t** argv) {
                 return filename && SetText(filename, L"alpha.txt") && Send(filename, WM_KEYDOWN, VK_RETURN);
             });
             check("embedded picker accepts a typed filename", HasPaths(picked, {(fixture.root / L"alpha.txt").wstring()}));
+
+            const auto followed_folder = (fixture.root / L"nested").wstring();
+            std::atomic<bool> follow_requested = false;
+            spec.poll_directory = [&] {
+                return follow_requested.exchange(false) ? followed_folder : std::wstring{};
+            };
+            const auto followed = Run(spec, [&](HWND hwnd, const std::atomic<bool>& done) {
+                const HWND filename = GetDlgItem(hwnd, kFilenameId);
+                const HWND search = GetDlgItem(hwnd, kSearchId);
+                const bool filtered = Send(hwnd, WM_KEYDOWN, VK_F3) && SetText(search, L"two words") &&
+                    Send(search, WM_KEYDOWN, VK_RETURN) && Until([&] {
+                        return Send(hwnd, WM_KEYDOWN, VK_HOME) && Text(filename) == L"two words.txt";
+                    }, done);
+                if (!filtered) return false;
+                follow_requested = true;
+                return Until([&] {
+                    return SamePickerPath(Text(GetDlgItem(hwnd, kPathId)), followed_folder) &&
+                        !IsWindowVisible(search) && Text(search).empty() &&
+                        Send(hwnd, WM_KEYDOWN, VK_HOME) && Text(filename) == L"inside.txt";
+                }, done) && Send(filename, WM_KEYDOWN, VK_RETURN);
+            });
+            check("current folder filter works and clears when following a different folder",
+                HasPaths(followed, {(fixture.root / L"nested" / L"inside.txt").wstring()}));
             CoUninitialize();
             return failures ? 1 : 0;
         }

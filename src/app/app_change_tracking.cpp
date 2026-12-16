@@ -1,6 +1,7 @@
 #include "app_internal.h"
 #include "change_time.h"
 #include "change_tracking_polling.h"
+#include "../common/edition.h"
 #include "../common/localization.h"
 #include "../common/text_format.h"
 #include "../ui/fluent_menu.h"
@@ -81,6 +82,7 @@ std::wstring HitPath(AppState& s, const ui::HitTestResult& hit) {
 }
 
 void StartChangeTracking(AppState& s) {
+    if (edition::kCustom) return;
     s.changes.enabled = s.appPrefs.change_tracking_enabled;
     s.changes.days = s.appPrefs.change_tracking_days;
     if (s.isolatedTest || s.shot.active) return;
@@ -89,6 +91,7 @@ void StartChangeTracking(AppState& s) {
 }
 
 bool TickChangeTracking(AppState& s) {
+    if (edition::kCustom) return false;
     auto& state = s.changes;
     bool changed = false;
     const bool hovering = s.hoverRegion == static_cast<int>(ui::HitTestResult::ChangeBadge) ||
@@ -181,7 +184,7 @@ void LoadChangeView(AppState& s, app::Tab& tab, const std::wstring& root, bool a
         tab.change_cursor = 0;
         tab.scroll_y = 0;
     }
-    if (!s.appPrefs.change_tracking_enabled) { tab.loading = false; return; }
+    if (edition::kCustom || !s.appPrefs.change_tracking_enabled) { tab.loading = false; return; }
     tab.loading = true;
     const auto request = ++s.changes.next_request;
     std::erase_if(s.changes.details, [&](const auto& item) { return item.second.tab == &tab; });
@@ -192,6 +195,7 @@ void LoadChangeView(AppState& s, app::Tab& tab, const std::wstring& root, bool a
 }
 
 void OpenChangeView(AppState& s, const std::wstring& root) {
+    if (edition::kCustom) return;
     if (root.empty() || fs::IsVirtualPath(root)) return;
     if (auto* tab = ActiveTab(s)) {
         tab->change_days = s.appPrefs.change_tracking_days;
@@ -299,6 +303,7 @@ void ReceiveChangeTracking(AppState& s, uint32_t request, bool details) {
 }
 
 void FillChangePane(AppState& s, app::Tab& tab, ui::PaneViewModel& pane, const D2D1_RECT_F& bounds) {
+    if (edition::kCustom) return;
     const auto root = RootOf(tab);
     pane.change_badges.clear();
     pane.title_change_badge = {};

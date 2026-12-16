@@ -1,3 +1,4 @@
+#include "../common/edition.h"
 #include "app_diagnostics.h"
 #include "session.h"
 #include "../common/diagnostics_exporter.h"
@@ -24,7 +25,7 @@ bool ExportAppDiagnostics(const std::wstring& destination, bool include_service,
         options.destination = (fs::path(destination) / L"User").wstring();
         options.include_dumps = include_dumps;
         options.support_report = options.collect_environment = true;
-        options.configuration_file = index::MachineConfigPath();
+        if (!edition::kCustom) options.configuration_file = index::MachineConfigPath();
         std::wstring executable(32768, L'\0');
         const DWORD length = GetModuleFileNameW(nullptr, executable.data(), static_cast<DWORD>(executable.size()));
         executable.resize(length);
@@ -32,14 +33,17 @@ bool ExportAppDiagnostics(const std::wstring& destination, bool include_service,
         if (!fs::create_directory(options.destination)) return false;
         const bool user_ok = diagnostics::Export(options, &error);
         bool service_ok = false;
-        if (include_service) {
+        if (!edition::kCustom && include_service) {
             const auto service_dir = fs::path(destination) / L"IndexService";
             service_ok = fs::create_directory(service_dir) && index::IndexClient::ExportDiagnosticsElevated(service_dir.wstring(), include_dumps);
         }
         std::ofstream summary(fs::path(destination) / L"feedback-summary.txt", std::ios::binary);
         summary << "Pulse diagnostic feedback package\r\n\r\nUser logs: " << (user_ok ? "exported" : "partial or unavailable")
-            << "\r\nIndex service logs: " << (!include_service ? "not requested" : service_ok ? "exported" : "unavailable or administrator permission declined")
-            << "\r\nCrash dumps: " << (include_dumps ? "explicitly included; may contain private information" : "excluded")
+            << "\r\n";
+        if (!edition::kCustom) summary << "Index service logs: "
+            << (!include_service ? "not requested" : service_ok ? "exported" : "unavailable or administrator permission declined")
+            << "\r\n";
+        summary << "Crash dumps: " << (include_dumps ? "explicitly included; may contain private information" : "excluded")
             << "\r\n\r\nSend Pulse-diagnostics.zip after reviewing it.\r\nUser/summary.txt and User/support-report.json describe recent failures, binaries and missing evidence.\r\n"
             << "An exported file set does not guarantee every process or event was captured.\r\n";
         summary.close();

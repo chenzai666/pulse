@@ -96,23 +96,16 @@ if($progress){
 安装包 SHA-256：$hash。来源记录见 provenance.json。
 "@|Set-Content -LiteralPath $notes -Encoding utf8
 }
-$listarySearch=$env:PULSE_LISTARY_SEARCH_VALIDATION -eq 'true'
-if($listarySearch){
+$winShun=$env:PULSE_WINSHUN_SEARCH_VALIDATION -eq 'true'
+if($winShun){
 @"
-# Pulse 定制版 v1.0.53 · Listary 搜索完整性
+# Pulse 定制版 v1.0.53 · Win顺 搜索
 
-源码提交：$commit。支持覆盖安装和自定义路径，保留配置、索引及增强包。
+源码提交：$commit。支持覆盖安装和自定义路径。
 
-- 紧凑型号查询兼容分隔名称，例如 LA516 匹配 LA 516，OX1228D 匹配 OX 1228 D，保留明确文件名和高级查询语义。
-- 移除结果只保留前八条的截断；列表滚动可访问全部已加载结果，到末尾继续向下、按 PageDown 或点击提示加载下一页。
-- 显示已加载数量和总数；分页失败保留已有结果并支持重试，输入变化会取消旧查询的后续页。
-- 图标仅预取当前可见行，分页结果按路径去重，避免大量结果拖慢界面。
-- 保留程序优先排序、真实图标、名称高亮、目录联动与文件名保护；用户最终确认打开或保存。
-- 沿用 Listary 7.1 本机 HTTP 接口，仅访问 127.0.0.1，禁用代理与重定向，不修改 Listary 程序。
-
-使用前请在 Listary 的 HTTP API 设置中开启本机搜索接口。使用自定义端口时自动读取该用户配置。
-
-本次执行无界面的分页协议、型号匹配、排序及底栏异步／布局检查；实际界面验收由用户完成。
+- 点击主窗口搜索按钮或按 Ctrl+K、Ctrl+Shift+F，可打开 Windows 开始菜单中注册的「Win顺 搜索」。需要本机已安装 Win顺。
+- 移除定制版的「搜索与索引」设置、后台索引进程和 Listary 搜索底栏。升级保留原有索引数据。
+- Ctrl+F 仍筛选当前文件夹。地址栏补全和弹窗目录联动可独立使用。Windows 原生弹窗的 Win顺 搜索栏由 Win顺 提供。
 
 构建记录：https://github.com/$repository/actions/runs/$env:GITHUB_RUN_ID
 
@@ -153,8 +146,8 @@ Windows 构建运行了目录加载、文件重排、地址补全和相关交互
 安装包 SHA-256：$hash。来源记录见 provenance.json。
 "@|Set-Content -LiteralPath $notes -Encoding utf8
 }
-$tag='custom-v1.0.53-'+$(if($navigation){'navigation-'}elseif($driveCapacity){'capacity-'}elseif($listarySearch){'listary-'}elseif($progress){'progress-'}elseif($recycle){'recycle-'}else{'dialogs-'})+$commit.Substring(0,9)
-$releaseTitle=if($navigation){'Pulse 定制版 v1.0.53 · 目录加载与地址栏'}elseif($driveCapacity){'Pulse 定制版 v1.0.53 · 磁盘容量显示'}elseif($listarySearch){'Pulse 定制版 v1.0.53 · Listary 搜索完整性'}elseif($progress){'Pulse 定制版 v1.0.53 · 文件操作进度修复'}elseif($recycle){'Pulse 定制版 v1.0.53 · 回收站性能与稳定性'}else{'Pulse 定制版 v1.0.53 · 弹窗与目录联动修复'}
+$tag='custom-v1.0.53-'+$(if($navigation){'navigation-'}elseif($driveCapacity){'capacity-'}elseif($winShun){'winshun-'}elseif($progress){'progress-'}elseif($recycle){'recycle-'}else{'dialogs-'})+$commit.Substring(0,9)
+$releaseTitle=if($navigation){'Pulse 定制版 v1.0.53 · 目录加载与地址栏'}elseif($driveCapacity){'Pulse 定制版 v1.0.53 · 磁盘容量显示'}elseif($winShun){'Pulse 定制版 v1.0.53 · Win顺 搜索'}elseif($progress){'Pulse 定制版 v1.0.53 · 文件操作进度修复'}elseif($recycle){'Pulse 定制版 v1.0.53 · 回收站性能与稳定性'}else{'Pulse 定制版 v1.0.53 · 弹窗与目录联动修复'}
 & gh release view $tag --repo $repository --json tagName 2>$null|Out-Null
 if($LASTEXITCODE -eq 0){throw '本次提交的 Release 已存在，停止重复发布'}
 & gh release create $tag $installer ($installer+'.sha256') (Join-Path $output 'provenance.json') --repo $repository --target $commit --draft --title $releaseTitle --notes-file $notes

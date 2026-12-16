@@ -1,5 +1,5 @@
 ﻿#requires -Version 7.2
-param([switch]$ReuseRemovalVerification, [switch]$BuildOnly, [switch]$RecycleValidation, [switch]$OperationProgressValidation, [switch]$ListaryAdapterValidation, [switch]$ListarySearchValidation, [switch]$DriveCapacityValidation, [switch]$UpstreamNavigationValidation)
+param([switch]$ReuseRemovalVerification, [switch]$BuildOnly, [switch]$RecycleValidation, [switch]$OperationProgressValidation, [switch]$ListaryAdapterValidation, [switch]$WinShunSearchValidation, [switch]$DriveCapacityValidation, [switch]$UpstreamNavigationValidation)
 $ErrorActionPreference = 'Stop'
 $env:PYTHONUTF8 = '1'
 $env:PYTHONIOENCODING = 'utf-8'
@@ -24,6 +24,12 @@ $allowed = @('.github/workflows/custom-build.yml', '.github/workflows/picker.yml
     'src/ops/elevated_delete.h', 'src/ops/elevated_delete.cpp', 'src/bench/elevated_delete_test.cpp',
     'src/ops/ops_manager_shell_transfer.cpp', 'src/ops/operation_presentation.h', 'src/bench/ops_test_main.cpp',
     'src/bench/operation_presentation_test.cpp', 'src/ui/file_operation_dialog.cpp', 'src/ui/file_operation_dialog.h',
+    'installer/PulseCustomSetup.iss', 'scripts/package_custom_installer.ps1', 'scripts/release_payload.ps1',
+    'src/app/about_info.cpp', 'src/app/app_change_tracking.cpp', 'src/app/app_diagnostics.cpp', 'src/app/app_prompts.cpp',
+    'src/app/context_menu.cpp', 'src/app/folder_sizes_ui.cpp', 'src/app/global_search_controller.cpp',
+    'src/app/global_search_controller.h', 'src/app/search_options.cpp', 'src/app/search_routing_test.cpp',
+    'src/app/settings_ui.cpp', 'src/app/winshun_search.cpp', 'src/app/winshun_search.h',
+    'src/bench/winshun_search_test.cpp', 'src/common/settings_pages.h', 'src/ui/ui_pane_list.cpp',
     'src/app/app_state.h', 'src/app/app_navigation.cpp', 'src/app/app_worker.cpp', 'src/app/app_worker.h',
     'src/app/app_core.h', 'src/app/host_routing.h', 'src/app/link_resolve.cpp', 'src/app/link_resolve.h',
     'src/app/link_resolve_batch.h',
@@ -117,7 +123,7 @@ $skipRuntime = if ($BuildOnly) { 'goto :compile_release' } else { 'rem Run regre
 $recycleOnly = if ($RecycleValidation -or $OperationProgressValidation -or $DriveCapacityValidation) { 'goto :compile_release' } else { 'rem Run dialog policy checks' }
 $navigationTests = @('pulse_enumeration_schedule_test', 'pulse_dir_notify_async_test', 'pulse_link_destination_test',
     'pulse_worker_enum_cancel_test', 'pulse_address_completion_test', 'pulse_pane_drop_test')
-$targets = if ($UpstreamNavigationValidation) { 'pulse ' + ($navigationTests -join ' ') } elseif ($DriveCapacityValidation) { 'pulse pulse_drive_capacity_format_test' } elseif ($ListarySearchValidation) { 'pulse pulse_listary_search_client_test pulse_picker_listary_search_test' } elseif ($ListaryAdapterValidation) { 'pulse pulse_listary_adapter_protocol_test' } elseif ($OperationProgressValidation) { 'pulse pulse_operation_presentation_test pulse_elevated_delete_test' } elseif ($RecycleValidation) { 'pulse pulse_recycle_metadata_test pulse_worker_enum_cancel_test pulse_virtual_worker_consumers_test' } else { 'pulse pulse_native_folder_follow_test' }
+$targets = if ($UpstreamNavigationValidation) { 'pulse ' + ($navigationTests -join ' ') } elseif ($DriveCapacityValidation) { 'pulse pulse_drive_capacity_format_test' } elseif ($WinShunSearchValidation) { 'pulse pulse_winshun_search_test pulse_native_folder_follow_test pulse_address_completion_test' } elseif ($ListaryAdapterValidation) { 'pulse pulse_listary_adapter_protocol_test' } elseif ($OperationProgressValidation) { 'pulse pulse_operation_presentation_test pulse_elevated_delete_test' } elseif ($RecycleValidation) { 'pulse pulse_recycle_metadata_test pulse_worker_enum_cancel_test pulse_virtual_worker_consumers_test' } else { 'pulse pulse_native_folder_follow_test' }
 @"
 @echo off
 call "$vcvars"
@@ -132,10 +138,6 @@ if errorlevel 1 exit /b 1
 cl /nologo /std:c++20 /utf-8 /EHsc /W4 /WX "$taskRepo\src\bench\native_dialog_submission_policy_test.cpp" /Fe:"$taskBuild\native-dialog-submission-policy-test.exe" /Fo:"$taskBuild\native-dialog-submission-policy-test.obj"
 if errorlevel 1 exit /b 1
 "$taskBuild\native-dialog-submission-policy-test.exe" > "$galleryOutput\native-dialog-submission-policy.log" 2>&1
-if errorlevel 1 exit /b 1
-cl /nologo /std:c++20 /utf-8 /EHsc /W4 /WX "$taskRepo\src\bench\folder_picker_listary_protocol_test.cpp" /Fe:"$taskBuild\picker-listary-protocol-test.exe" /Fo:"$taskBuild\picker-listary-protocol-test.obj"
-if errorlevel 1 exit /b 1
-"$taskBuild\picker-listary-protocol-test.exe" > "$galleryOutput\picker-listary-protocol.log" 2>&1
 if errorlevel 1 exit /b 1
 $skipRuntime
 cl /nologo /std:c++20 /EHsc /W4 /WX "$taskRepo\src\bench\folder_source_test.cpp" /Fe:"$taskBuild\folder-source-test.exe" /Fo:"$taskBuild\folder-source-test.obj" user32.lib
@@ -181,11 +183,11 @@ if ($ListaryAdapterValidation) {
     & (Join-Path $taskBuild 'pulse_listary_adapter_protocol_test.exe') *> (Join-Path $galleryOutput 'listary-adapter-protocol.log')
     if ($LASTEXITCODE) { throw 'Listary 主窗口受限导航协议检查失败' }
 }
-if ($ListarySearchValidation) {
-    & (Join-Path $taskBuild 'pulse_listary_search_client_test.exe') *> (Join-Path $galleryOutput 'listary-search-client.log')
-    if ($LASTEXITCODE) { throw 'Listary 本机搜索接口检查失败' }
-    & (Join-Path $taskBuild 'pulse_picker_listary_search_test.exe') *> (Join-Path $galleryOutput 'listary-search-state.log')
-    if ($LASTEXITCODE) { throw 'Listary 搜索底栏异步状态检查失败' }
+if ($WinShunSearchValidation) {
+    foreach ($case in @('pulse_winshun_search_test', 'pulse_native_folder_follow_test', 'pulse_address_completion_test')) {
+        & (Join-Path $taskBuild ($case + '.exe')) | Tee-Object -FilePath (Join-Path $galleryOutput ($case + '.log'))
+        if ($LASTEXITCODE) { throw "Win顺与原生目录联动定向回归失败：$case" }
+    }
 }
 if ($DriveCapacityValidation) {
     & (Join-Path $taskBuild 'pulse_drive_capacity_format_test.exe') *> (Join-Path $galleryOutput 'drive-capacity-format.log')

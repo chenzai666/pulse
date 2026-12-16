@@ -580,8 +580,7 @@ bool SettingsController::StartTask(SettingsTask task, SettingsTaskOperation oper
 
 bool SettingsController::StartUiTask(SettingsTask task) {
 #ifdef PULSE_CUSTOM_EDITION
-    if (task.kind == SettingsTaskKind::InstallService ||
-        task.kind == SettingsTaskKind::ConfigureIndexPath) return false;
+    if (task.kind != SettingsTaskKind::DiagnosticsExport) return false;
 #endif
     if (!ui_.task_completion) return false;
     auto* network = network_;
@@ -892,6 +891,7 @@ void SettingsController::Wallpaper(int action) {
 }
 
 void SettingsController::ChangeTrackingDays(int days) {
+    if (edition::kCustom) return;
     if (!prefs_ || (days != 1 && days != 3 && days != 7) ||
         prefs_->change_tracking_days == days) return;
     prefs_->change_tracking_days = days;
@@ -899,7 +899,7 @@ void SettingsController::ChangeTrackingDays(int days) {
 }
 
 bool SettingsController::CaptureGlobalSearchHotkey(uint32_t key, uint32_t modifiers) {
-    if (!global_search_capturing_) return false;
+    if (edition::kCustom || !global_search_capturing_) return false;
     if (key == VK_ESCAPE) { CancelGlobalSearchHotkeyCapture(); return true; }
     if (key == VK_CONTROL || key == VK_MENU || key == VK_SHIFT || key == VK_LWIN || key == VK_RWIN ||
         (key >= VK_LSHIFT && key <= VK_RMENU)) return true;
@@ -1071,6 +1071,7 @@ void SettingsController::ToggleUi(int index) {
         prefs_->shell_tag_menu = !prefs_->shell_tag_menu;
         SaveAndApply(SettingsEffect::None);
     } else if (index == 8) {
+        if (edition::kCustom) return;
         prefs_->change_tracking_enabled = !prefs_->change_tracking_enabled;
         SaveAndApply(SettingsEffect::ChangeTracking);
     } else if (index == 9) {
@@ -1127,6 +1128,7 @@ void SettingsController::ToggleUi(int index) {
         prefs_->start_in_tray = !prefs_->start_in_tray;
         SaveAndApply(SettingsEffect::None);
     } else if (index == 15) {
+        if (edition::kCustom) return;
         prefs_->global_search_enabled = !prefs_->global_search_enabled;
         if (!prefs_->Save()) {
             prefs_->global_search_enabled = !prefs_->global_search_enabled;
@@ -1187,11 +1189,12 @@ void SettingsController::ToggleUi(int index) {
 }
 
 void SettingsController::ToggleVolume(int position) {
+    if (edition::kCustom) return;
     if (!index_ || !ui_.task_completion) return;
     const auto volumes = index_->Volumes();
     if (position < 0 || position >= static_cast<int>(volumes.size())) return;
     const auto& volume = volumes[static_cast<size_t>(position)];
-    if ((!edition::kCustom && !index_->ServiceMode()) || !volume.supported) return;
+    if (!index_->ServiceMode() || !volume.supported) return;
     ClearError();
     SettingsTask task{SettingsTaskKind::Volume};
     task.key = volume.id;
@@ -1200,7 +1203,8 @@ void SettingsController::ToggleVolume(int position) {
 }
 
 void SettingsController::AddExclude() {
-    if (!index_ || (!edition::kCustom && !index_->ServiceMode()) || !ui_.pick_folder || !ui_.task_completion) return;
+    if (edition::kCustom) return;
+    if (!index_ || !index_->ServiceMode() || !ui_.pick_folder || !ui_.task_completion) return;
     std::wstring path;
     if (!ui_.pick_folder(path, l10n::Get(l10n::StringId::SettingsPickExclude).c_str())) return;
     ClearError();
@@ -1211,7 +1215,8 @@ void SettingsController::AddExclude() {
 }
 
 void SettingsController::RemoveExclude(int position) {
-    if (!index_ || (!edition::kCustom && !index_->ServiceMode()) || !ui_.task_completion) return;
+    if (edition::kCustom) return;
+    if (!index_ || !index_->ServiceMode() || !ui_.task_completion) return;
     const auto paths = index_->ExcludedPaths();
     if (position < 0 || position >= static_cast<int>(paths.size())) return;
     ClearError();
@@ -1221,11 +1226,12 @@ void SettingsController::RemoveExclude(int position) {
 }
 
 void SettingsController::SystemExclusionAction(int action) {
+    if (edition::kCustom) return;
     if (action == 2) {
         system_exclusion_expanded_ = !system_exclusion_expanded_;
         return;
     }
-    if (!index_ || (!edition::kCustom && !index_->ServiceMode()) || !ui_.task_completion) return;
+    if (!index_ || !index_->ServiceMode() || !ui_.task_completion) return;
     bool enabled = false;
     std::vector<std::wstring> groups;
     if (!index_->SystemExclusion(enabled, groups)) return;
@@ -1245,6 +1251,7 @@ void SettingsController::SystemExclusionAction(int action) {
 }
 
 void SettingsController::IndexAction(int action) {
+    if (edition::kCustom) return;
     if (!index_) return;
     if (action != 1 && migration_pending()) return;
     if (action == 1) {
@@ -1253,10 +1260,6 @@ void SettingsController::IndexAction(int action) {
         return;
     }
     if ((action != 0 && action != 2) || !ui_.task_completion) return;
-#ifdef PULSE_CUSTOM_EDITION
-    if (action == 0 && index_->RequestRebuild()) ClearError();
-    return;
-#else
     std::wstring path;
     const bool set_path = action == 2 && index_->ServiceMode();
     if (set_path && (!ui_.pick_folder ||
@@ -1267,10 +1270,10 @@ void SettingsController::IndexAction(int action) {
                    : SettingsTaskKind::InstallService};
     task.path = std::move(path);
     StartUiTask(std::move(task));
-#endif
 }
 
 void SettingsController::NetworkAction(int action, bool pin_after_add) {
+    if (edition::kCustom) return;
     if (!network_ || !ui_.task_completion) return;
     if (action == 1) {
         ClearError();
@@ -1288,6 +1291,7 @@ void SettingsController::NetworkAction(int action, bool pin_after_add) {
 }
 
 void SettingsController::RemoveNetwork(int position) {
+    if (edition::kCustom) return;
     if (!network_ || !ui_.task_completion) return;
     const auto roots = network_->Roots();
     if (position < 0 || position >= static_cast<int>(roots.size())) return;
@@ -1319,7 +1323,7 @@ void SettingsController::DiagnosticsAction(int action) {
     ClearError();
     SettingsTask task{SettingsTaskKind::DiagnosticsExport};
     task.path = std::move(destination);
-    task.enabled = include_service;
+    task.enabled = !edition::kCustom && include_service;
     task.pin = include_dumps;
     StartUiTask(std::move(task));
 }

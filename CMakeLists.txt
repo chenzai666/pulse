@@ -473,15 +473,13 @@ pulse_enable_lumatext(pulse_file_operation_authorization_dialog_test)
 add_executable(pulse_command_icon_test src/bench/command_icon_test.cpp)
 target_link_libraries(pulse_command_icon_test PRIVATE d2d1 dwrite dwmapi ole32 windowscodecs user32)
 
+add_executable(pulse_winshun_search_test src/bench/winshun_search_test.cpp src/app/winshun_search.cpp)
+target_compile_definitions(pulse_winshun_search_test PRIVATE PULSE_WINSHUN_SEARCH_TEST=1 PULSE_CUSTOM_EDITION=1)
+target_link_libraries(pulse_winshun_search_test PRIVATE shell32 ole32)
+
 # ---- Listary 主窗口受限目录导航协议边界 ----
 add_executable(pulse_listary_adapter_protocol_test src/bench/listary_adapter_protocol_test.cpp)
 add_executable(pulse_drive_capacity_format_test src/bench/drive_capacity_format_test.cpp)
-add_executable(pulse_listary_search_client_test src/bench/listary_search_client_test.cpp
-    src/integrations/listary_search_client.cpp)
-target_link_libraries(pulse_listary_search_client_test PRIVATE winhttp shell32)
-add_executable(pulse_picker_listary_search_test src/bench/folder_picker_listary_search_test.cpp
-    src/ui/folder_picker_listary_search.cpp)
-target_link_libraries(pulse_picker_listary_search_test PRIVATE pulse_localization user32)
 
 # ---- Pulse.exe: main UI process ----
 file(GLOB_RECURSE PULSE_APP_SOURCES CONFIGURE_DEPENDS
@@ -504,7 +502,8 @@ if(NOT PULSE_WITH_SELFTEST)
     list(FILTER PULSE_APP_SOURCES EXCLUDE REGEX "selftest_1b2\\.cpp$")
     list(FILTER PULSE_APP_SOURCES EXCLUDE REGEX "index_(engine|engine_pinyin|visibility|mft|paths|delta|folder_sizes)\\.cpp$")
 endif()
-list(APPEND PULSE_APP_SOURCES src/index/network_agent_client.cpp src/integrations/listary_search_client.cpp)
+list(FILTER PULSE_APP_SOURCES EXCLUDE REGEX "listary_adapter_endpoint\\.cpp$")
+list(APPEND PULSE_APP_SOURCES src/index/network_agent_client.cpp)
 if(PULSE_APP_SOURCES)
     add_executable(pulse WIN32 ${PULSE_APP_SOURCES})
     if(PULSE_WITH_SELFTEST)

@@ -1,6 +1,7 @@
 // app_prefs.h — General app settings (startup, close-to-tray).
 #pragma once
 #include "folder_view_prefs.h"
+#include "../common/edition.h"
 #include "folder_sort_prefs.h"
 #include "entry_group.h"
 #include "../ui/details_column_set.h"
@@ -156,7 +157,7 @@ struct AppPrefs {
     // watcher lives in this process, and "Open file location" from another
     // program (explorer /select) never goes through a folder association.
     bool KeepsRunningInBackground() const {
-        return keep_running_on_close || global_search_enabled ||
+        return keep_running_on_close || (!edition::kCustom && global_search_enabled) ||
                (integration_enabled && (take_over_explorer_windows || integration_file_dialogs));
     }
 };

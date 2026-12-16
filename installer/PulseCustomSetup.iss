@@ -51,6 +51,9 @@ OutputBaseFilename={#OutputName}
 [Tasks]
 Name: desktopicon; Description: "创建 Pulse 定制版桌面快捷方式"; Flags: unchecked
 
+[InstallDelete]
+Type: files; Name: "{app}\Pulse.Index.exe"; Check: RetiredIndexHost
+
 [Files]
 #include PayloadList
 
@@ -168,6 +171,18 @@ begin
     end;
   end;
   Result := True;
+end;
+
+function RetiredIndexHost(): Boolean;
+var
+  HostPath: String;
+begin
+  HostPath := ExpandConstant('{app}\Pulse.Index.exe');
+  Result := False;
+  if not FileExists(HostPath) then exit;
+  if not InstallationOwned(ExpandConstant('{app}')) then exit;
+  Result := CompareText(GetSHA256OfFile(HostPath),
+    'a044f7fbc140c90e3c616e097b6248f73411e30ec70c4d95f945c5f4e8bc0d15') = 0;
 end;
 
 function OwnUninstallLaunchers(Services: Variant; Directory: String): String;

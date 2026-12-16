@@ -2,6 +2,7 @@
 #include "../common/windows_compat.h"
 #include "../common/localization.h"
 #include "../common/settings_pages.h"
+#include "../common/edition.h"
 #include "about_info.h"
 #include "../ui/preview_format_catalog.h"
 #include "../ui/folder_picker_dialog.h"
@@ -59,7 +60,8 @@ std::vector<ui::FluentMenuItem> FilterSettings(const std::wstring& query) {
     std::vector<ui::FluentMenuItem> items;
     const I pages[]={I::SettingsGeneral,I::SettingsSearchIndex,I::SettingsContextMenu,I::SettingsAboutDiagnostics,I::SettingsDuplicates,I::QuickPreview};
     for(size_t i=0;i<std::size(destinations);++i) {
-        if (!settings::PageAvailable(destinations[i].page)) continue;
+        if (!settings::PageAvailable(destinations[i].page) ||
+            (edition::kCustom && destinations[i].title == I::SettingsChangeTracking)) continue;
         auto item=Item(static_cast<int>(i)+1,destinations[i].title);
         item.shortcut=l10n::Get(pages[destinations[i].page]);
         std::wstring haystack=item.text+L" "+item.shortcut;
@@ -202,7 +204,9 @@ bool HandleSettingsControl(AppState& s,const H& hit) {
         const float maximum=s.renderer.SettingsMaxScroll(vm,static_cast<float>(s.compositor.Width()),static_cast<float>(s.compositor.Height()));
         s.settings.SetScroll(s.settings.scroll(),maximum);break;
     }
-    case H::SettingsGlobalSearchHotkey: SetFocus(s.hwnd);s.settings.BeginGlobalSearchHotkeyCapture();break;
+    case H::SettingsGlobalSearchHotkey:
+        if (!edition::kCustom) { SetFocus(s.hwnd); s.settings.BeginGlobalSearchHotkeyCapture(); }
+        break;
     case H::SettingsTheme: SetThemeMode(s,hit.index);break;
     case H::SettingsDropdown: {
         std::vector<ui::FluentMenuItem> items;
@@ -222,6 +226,7 @@ bool HandleSettingsControl(AppState& s,const H& hit) {
         break;
     }
     case H::SettingsContentAction:
+        if (edition::kCustom) break;
         if(hit.index==1 && !s.contentSearch.InstantMode()) s.contentSearch.Pause(!s.contentSearch.GetStatus().paused);
         else if(hit.index==2) ContentOptions(s);
         else if(hit.index==3 && !s.contentSearch.InstantMode() && !s.contentSearch.GetConfig().roots.empty()) s.contentSearch.Rebuild();

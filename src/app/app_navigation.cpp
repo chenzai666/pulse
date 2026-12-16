@@ -9,6 +9,7 @@
 #include "app_column_view.h"
 #include "listing_selection_restore.h"
 #include "content_navigation.h"
+#include "home_widgets.h"
 #include "content_search_snapshot.h"
 #include "global_search_result_state.h"
 #include "../ui/lumatext_renderer.h"
@@ -364,6 +365,7 @@ void AddLiveNetworkRoot(AppState& s, app::Tab& tab) {
 }
 
 void DispatchIndexSearch(AppState& s, const index::Query& query, uint32_t id) {
+    if (edition::kCustom) return;
     // Both providers return candidates from the beginning of their own ordering.
     // The UI then merges, globally sorts and applies the requested page offset.
     index::Query provider_query = query;
@@ -392,6 +394,7 @@ void DispatchIndexSearch(AppState& s, const index::Query& query, uint32_t id) {
 
 void RequestSearchPage(AppState& s, app::Tab& tab, const std::wstring& rest,
                               bool reset) {
+    if (edition::kCustom) return;
     if (!tab.search_session_id) tab.search_session_id = ++s.nextIndexReq;
     const auto split = app::SplitSearchQueryText(rest);
     if (split.content.present() && (!reset || tab.search_content_empty)) {
@@ -550,6 +553,7 @@ void ApplySearchHits(app::Tab& tab, const std::wstring& rest,
 }
 
 void RequestSavedSearch(AppState& s, app::Tab& tab, size_t saved_index) {
+    if (edition::kCustom) return;
     tab.search_content_stopped = false;
     tab.content_subscription_error = ERROR_SUCCESS;
     tab.content_subscription_failure = index::ContentSubscriptionFailure::None;
@@ -946,7 +950,29 @@ static void CancelUnsharedDirectoryRequest(AppState& s, app::Tab& tab) {
     if (!shared) s.worker.CancelGeneration(generation);
 }
 
-void LoadVirtualView(AppState& s, app::Tab& tab, const std::wstring& path, PathLoadReason reason) {
+static std::wstring AvailableNavigationPath(std::wstring path) {
+    if (edition::kCustom) {
+        std::wstring kind, rest;
+        if (app::ParsePulsePath(path, &kind, &rest)) {
+            if (kind == L"search" || kind == L"saved-search") return std::wstring(app::kHomePath);
+            if (kind == L"changes") {
+                const auto folder = fs::NormalizePath(rest);
+                return folder.empty() || fs::IsVirtualPath(folder) ? std::wstring(app::kHomePath) : folder;
+            }
+            if (kind == L"settings")
+                return app::MakeSettingsPath(app::SettingsController::PageName(
+                    app::SettingsController::PageFromName(rest)));
+        }
+    }
+    return path;
+}
+
+void LoadVirtualView(AppState& s, app::Tab& tab, const std::wstring& target, PathLoadReason reason) {
+    const auto path = AvailableNavigationPath(target);
+    if (!fs::IsVirtualPath(path)) {
+        StartLoadingPath(s, tab, path, reason);
+        return;
+    }
     CancelUnsharedDirectoryRequest(s, tab);
     tab.explorer_handoff.reset();
     if (_wcsicmp(tab.current_path.c_str(), path.c_str()) != 0)
@@ -1098,7 +1124,7 @@ static std::shared_ptr<const app::FolderSizeLookup> SortFolderSizes(
 // worker state. Empty is otherwise a legitimate request to show This PC.
 static bool NormalizeNavigationTarget(AppState& s, app::Tab& tab,
                                       const std::wstring& path, std::wstring& normalized) {
-    normalized = fs::NormalizePath(path);
+    normalized = AvailableNavigationPath(fs::NormalizePath(path));
     if (path.empty() || !normalized.empty()) return true;
     tab.banner_title = l10n::Get(l10n::StringId::CannotOpen);
     tab.banner_message = l10n::Get(l10n::StringId::DirectoryUnavailable);
@@ -1154,7 +1180,7 @@ void StartLoadingPath(AppState& s, app::Tab& tab, const std::wstring& path, Path
     tab.search_content_active = false;
     tab.search_content_stopped = false;
     tab.search_snippets.reset();
-    if (reason == PathLoadReason::History && app::RestoreContentNavigation(tab)) {
+    if (!edition::kCustom && reason == PathLoadReason::History && app::RestoreContentNavigation(tab)) {
         s.scrollTargetY = tab.scroll_y;
         s.scrollAnimating = false;
         SyncVisibleWatches(s);

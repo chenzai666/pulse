@@ -64,11 +64,12 @@ foreach ($taskFile in @($taskItems | Where-Object { $_ -is [IO.FileInfo] })) {
         throw "完整包存在清单之外的文件：$taskRelative"
     }
 }
-foreach ($taskRequired in ($PulseReleasePayload + @('LICENSE-Pulse.txt', '使用说明.md',
+foreach ($taskRequired in ($PulseCustomPayload + @('LICENSE-Pulse.txt', '使用说明.md',
     'sources/Pulse-Custom-source.zip',
     'licenses/ib-pinyin-cpp/LICENSE.txt', 'licenses/md4c/LICENSE.md'))) {
     if (-not $taskFiles.ContainsKey($taskRequired)) { throw "完整包缺少必要文件：$taskRequired" }
 }
+if ($taskFiles.ContainsKey('Pulse.Index.exe')) { throw '定制安装包包含已停用的索引程序' }
 foreach ($taskDirectory in @('quicklook', 'packs', 'conversion', 'licenses')) {
     if (-not @($taskFiles.Keys | Where-Object { $_.StartsWith($taskDirectory + '/', [StringComparison]::OrdinalIgnoreCase) }).Count) {
         throw "完整包缺少组件内容：$taskDirectory"

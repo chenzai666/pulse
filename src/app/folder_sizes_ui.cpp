@@ -1,3 +1,4 @@
+#include "../common/edition.h"
 #include "folder_sizes_ui.h"
 #include "folder_size_store.h"
 #include "app_state.h"
@@ -141,7 +142,7 @@ void FillFolderSizes(AppState& s, ui::WindowViewModel& vm) {
     }
     const bool probe_index = (s.isolatedTest || s.shot.active) &&
         GetEnvironmentVariableW(L"PULSE_TEST_FOLDER_INDEX", nullptr, 0) > 0;
-    s.folderSizes.SetIndexEnabled((!s.isolatedTest && !s.shot.active) || probe_index);
+    s.folderSizes.SetIndexEnabled(!edition::kCustom && ((!s.isolatedTest && !s.shot.active) || probe_index));
     s.folderSizes.Sync(std::move(requests), std::move(roots));
     // Same visibility rule as the listing: a folder holding only entries the
     // current settings hide looks empty, like the listing inside it.

@@ -1,3 +1,4 @@
+#include "../common/edition.h"
 #include "../common/windows_compat.h"
 #include "app_prompts.h"
 
@@ -56,6 +57,9 @@ bool ConfirmDiagnosticsExport(AppState& s, bool& include_service, bool& include_
     const auto privacy_choice = Ask(s, privacy);
     if (privacy_choice == ui::ConfirmChoice::Cancel) return false;
     include_dumps = privacy_choice == ui::ConfirmChoice::Secondary;
+
+    include_service = false;
+    if (edition::kCustom) return true;
 
     ui::ConfirmDialogSpec service;
     service.title = Text(l10n::StringId::DiagnosticsPrivacyTitle);

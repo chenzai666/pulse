@@ -12,7 +12,7 @@ $taskDist = Join-Path $taskRepo 'dist'
 $stage = Join-Path $taskDist $packageName
 if (Test-Path -LiteralPath $stage) { throw '完整打包目录已存在，停止覆盖' }
 New-Item -ItemType Directory -Path $stage -Force | Out-Null
-foreach ($file in $PulseReleasePayload) {
+foreach ($file in $PulseCustomPayload) {
     Copy-Item -LiteralPath (Join-Path $taskBuild $file) -Destination $stage
 }
 foreach ($directory in @('quicklook', 'packs', 'conversion')) {

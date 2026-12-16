@@ -1440,11 +1440,12 @@ void MainRenderer::DrawPaneEmptyState(const WindowViewModel& vm, const PaneViewM
     }
     if (!pane.filter_text.empty()) {
         // Filter matched nothing: offer the subfolder search (real folders) and a reset.
-        const int first = pane.is_file_system ? 0 : 1;
+        const bool search_subfolders = !edition::kCustom && pane.is_file_system;
+        const int first = search_subfolders ? 0 : 1;
         const int count = 2 - first;
         const SearchEmptyLayout layout = MakeSearchEmptyLayout(bounds, scale_, count);
         if (layout.show_art) DrawNoSelectionSvg(layout.art, theme.bg.r > 0.5f ? 0.68f : 1.0f);
-        painter_.DrawText(pulse::l10n::Get(pane.is_file_system ? pulse::l10n::StringId::EmptyFilterTry
+        painter_.DrawText(pulse::l10n::Get(search_subfolders ? pulse::l10n::StringId::EmptyFilterTry
                                                                : pulse::l10n::StringId::NoMatches),
                           layout.title, compositor_->HeaderFormat(), theme.text,
                           fluent::HorizontalAlignment::Center);

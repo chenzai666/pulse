@@ -46,7 +46,6 @@ struct FolderPickerSpec {
     std::function<void(const std::wstring&)> on_directory_changed;
     // Nonblocking, one-shot directory updates supplied by the caller.
     std::function<std::wstring()> poll_directory;
-    bool listary_integration = false;
     // Callbacks are nonblocking. begin_* false means the action was never sent.
     std::function<bool(const FilePickerResult&)> begin_submit;
     std::function<bool()> begin_cancel;

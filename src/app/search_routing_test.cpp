@@ -58,27 +58,14 @@ bool RunSearchRoutingTest() {
 
         if (edition::kCustom) {
             RequestSearchPage(*older, *search, L"report", true);
-            const auto request = static_cast<uint32_t>(search->pending_generation);
-            check(request && core->pendingIndexSearches.contains(request) && search->banner_title != L"Listary",
-                  "custom restored search dispatches to the native index provider");
-            index::SearchResult result;
-            result.total = 1;
-            index::Hit hit;
-            hit.name = L"report.txt";
-            hit.path = L"C:\\search-fixture\\report.txt";
-            result.hits.push_back(std::move(hit));
-            AcceptIndexProviderResult(*older, request, std::move(result), false);
-            check(search->snapshot && search->snapshot->size() == 1 &&
-                  search->snapshot->front().name == L"report.txt" && !search->pending_generation,
-                  "custom native search delivers a matching result to its tab");
-            core->pendingIndexSearches.clear();
-            search->search_entries.reset();
+            check(!search->pending_generation && core->pendingIndexSearches.empty(),
+                  "restored search cannot enqueue local or network indexing");
             const auto commands = BuildCommandPalette(L"", {}, {}, false);
             check(std::none_of(commands.begin(), commands.end(), [](const auto& item) {
                       return item.command == CmdInstallFullIndex;
                   }) && std::any_of(commands.begin(), commands.end(), [](const auto& item) {
-                      return item.command == CmdAdvancedSearch && item.text != L"Listary";
-                  }), "custom command palette restores advanced search without enabling the shared service");
+                      return item.command == CmdAdvancedSearch && item.text == L"Win顺 搜索";
+                  }), "custom command palette offers WinShun search without the index service");
         }
 
         // The M4 path: the host's window takes the result for itself.

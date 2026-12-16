@@ -1,5 +1,7 @@
 #include "global_search_controller.h"
 #include "global_search_handoff.h"
+#include "winshun_search.h"
+#include <atomic>
 #include "app_internal.h"
 #include "tray_reveal.h"
 #include "../common/edition.h"
@@ -22,7 +24,7 @@ bool HotkeyAllowed(const AppState& s) {
 
 void ApplyGlobalSearchSettings(AppState& s) {
     if (!HotkeyAllowed(s)) return;
-    const bool enabled = s.appPrefs.global_search_enabled;
+    const bool enabled = !edition::kCustom && s.appPrefs.global_search_enabled;
     const bool ok = s.globalSearchHotkey.Update(ServiceWindow(s), enabled,
         s.appPrefs.global_search_modifiers, s.appPrefs.global_search_key);
     s.settings.SetGlobalSearchError(ok ? std::wstring{} : l10n::Get(
@@ -74,9 +76,26 @@ void ToggleNativeGlobalSearch(AppState& s) {
 }
 }
 
+void OpenWinShunSearch(AppState& s) {
+    if (s.isolatedTest || s.shot.active) return;
+    static std::atomic_bool launching{false};
+    if (launching.exchange(true)) return;
+    const HWND owner = s.hwnd;
+    if (!s.worker.EnqueueIo([owner] {
+            const bool launched = LaunchWinShunSearch(nullptr);
+            launching = false;
+            if (!launched && IsWindow(owner)) PostMessageW(owner, WM_WINSHUN_SEARCH_FAILED, 0, 0);
+        })) {
+        launching = false;
+        PostMessageW(owner, WM_WINSHUN_SEARCH_FAILED, 0, 0);
+    }
+}
+
 void ToggleGlobalSearch(AppState& s) {
-    if (!s.appPrefs.global_search_enabled || !s.globalSearchHotkey.Registered()) return;
-    ToggleNativeGlobalSearch(s);
+    if constexpr (!edition::kCustom) {
+        if (s.appPrefs.global_search_enabled && s.globalSearchHotkey.Registered())
+            ToggleNativeGlobalSearch(s);
+    }
 }
 
 void ShutdownGlobalSearch(AppState& s) {

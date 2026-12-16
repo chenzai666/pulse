@@ -16,10 +16,12 @@ if ($text.Contains($marker)) {
 $customMarker = [Text.Encoding]::ASCII.GetString([Text.Encoding]::Unicode.GetBytes('PulseCustomMainWindow'))
 if ($text.Contains($customMarker)) {
     # 自定义文件弹窗由用户选择启用；不再禁止其正式宿主入口。
-    foreach ($retired in @('PulseCustom.Listary.Bridge.v1', 'listary://show-launcher')) {
+    foreach ($retired in @('PulseCustom.Listary.Bridge.v1', 'listary://show-launcher', 'Pulse.Listary.Adapter.v1', 'Pulse.Listary.Picker', 'ListarySearchClient')) {
         $retiredMarker = [Text.Encoding]::ASCII.GetString([Text.Encoding]::Unicode.GetBytes($retired))
         if ($text.Contains($retiredMarker)) { throw "定制版仍包含已停用的 Listary 接入：$retired" }
     }
+    $searchEntry = [Text.Encoding]::ASCII.GetString([Text.Encoding]::Unicode.GetBytes('shell:AppsFolder\LingCore.WinShun.Search'))
+    if (-not $text.Contains($searchEntry)) { throw '定制版缺少 Win顺 搜索入口' }
     foreach ($projectLink in @('https://github.com/chenzai666/pulse', 'https://github.com/chenzai666/pulse/releases')) {
         $linkMarker = [Text.Encoding]::ASCII.GetString([Text.Encoding]::Unicode.GetBytes($projectLink))
         if (-not $text.Contains($linkMarker)) { throw "定制版项目入口未指向当前仓库：$projectLink" }

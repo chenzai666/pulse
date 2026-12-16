@@ -1,3 +1,4 @@
+#include "../common/edition.h"
 #include "about_info.h"
 
 #include "../common/localization.h"
@@ -206,7 +207,7 @@ std::vector<AboutRow> BuildAboutRows(bool index_service, bool index_installed, f
     rows.emplace_back(l10n::Get(I::AboutBuildId), PULSE_BUILD_ID);
     rows.emplace_back(l10n::Get(I::AboutOs), WindowsText());
     rows.emplace_back(l10n::Get(I::AboutLocation), InstallDirectory());
-    rows.emplace_back(l10n::Get(I::AboutIndex),
+    if (!edition::kCustom) rows.emplace_back(l10n::Get(I::AboutIndex),
                       l10n::Get(index_service ? I::AboutIndexService
                                 : index_installed ? I::AboutIndexWaiting : I::AboutIndexUser));
     wchar_t display[128]{};

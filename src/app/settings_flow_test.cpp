@@ -685,8 +685,8 @@ int RunSettingsNavigationTest(AppState& s, const wchar_t* output) {
     }
     check(stable, "visible page IDs round-trip; unavailable page routes safely fall back to general");
 #ifdef PULSE_CUSTOM_EDITION
-    check(std::size(settings::kNavigationPages) == 5 && settings::PageAvailable(1) && !settings::PageAvailable(4),
-        "custom edition restores search/index and keeps duplicates unavailable");
+    check(std::size(settings::kNavigationPages) == 4 && !settings::PageAvailable(1) && !settings::PageAvailable(4),
+        "custom edition hides search/index and duplicates");
     {
         app::SettingsController actions;
         app::ContextMenuPrefs context;
@@ -704,9 +704,12 @@ int RunSettingsNavigationTest(AppState& s, const wchar_t* output) {
         };
         callbacks.export_diagnostics = [&](const std::wstring&, bool, bool, std::wstring&) { ++exports; return true; };
         actions.BindUi(prefs, context, s.index, s.networkIndex, std::move(callbacks));
-        actions.IndexAction(2);
+        for (int action = 0; action < 3; ++action) actions.IndexAction(action);
+        actions.NetworkAction(0, false);
+        actions.NetworkAction(1, false);
+        actions.AddExclude();
         check(dialogs == 0 && opened == 0 && completions == 0 && !actions.network_pending() && !actions.migration_pending(),
-            "custom fixed index directory cannot prompt for a move or install the shared service");
+            "custom index actions do not dispatch tasks or open dialogs");
         actions.DiagnosticsAction(2);
         actions.Stop();
         check(exports == 1 && completions == 1 && !actions.diagnostics_pending(),

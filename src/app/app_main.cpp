@@ -167,7 +167,6 @@ void UnregisterAssocChangeNotify() {
 #include "tray_reveal.h"
 #include "default_file_manager.h"
 #include "shell_window_sync.h"
-#include "listary_adapter_endpoint.h"
 #include "host_window.h"
 #include "host_routing.h"
 #include <commctrl.h>
@@ -649,8 +648,6 @@ static BOOL HandleInstanceCopyData(AppState& s, COPYDATASTRUCT* cds) {
 
 LRESULT CALLBACK WndProcImpl(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     AppState* s = GetAppState(hwnd);
-    if (LRESULT adapter_result = 0; s && ListaryAdapterMessage(*s, msg, wParam, lParam, adapter_result))
-        return adapter_result;
     if (s && (s->tabDropPending || s->tabDragPending || s->tabDragging) &&
         (msg == WM_MOUSEMOVE || msg == WM_LBUTTONUP)) {
         static ULONGLONG next_drag_trace = 0;
@@ -894,15 +891,15 @@ LRESULT CALLBACK WndProcImpl(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
                 (wcscmp(fixture_scope, L"selection") == 0 || wcscmp(fixture_scope, L"menu") == 0 ||
                  wcscmp(fixture_scope, L"layout") == 0);
 #endif
-            if (!selection_fixture && (!edition::kCustom || !s->isolatedTest)) {
+            if (!edition::kCustom && !selection_fixture) {
                 const HWND service_window = ServiceWindow(*s);
                 s->index.Start(service_window, WM_INDEX_NOTIFY, WM_INDEX_SEARCH);
                 StartChangeTracking(*s);
                 s->networkIndex.Start(service_window, WM_NETWORK_INDEX_NOTIFY, WM_NETWORK_INDEX_SEARCH);
                 s->contentSearch.Start(service_window, WM_CONTENT_SEARCH, s->contentIndexObserver ? index::ContentAgentMode::Observer : index::ContentAgentMode::Instant);
-                if (!edition::kCustom) s->duplicateSearch.Start(service_window, WM_DUPLICATE_SCAN, false);
+                s->duplicateSearch.Start(service_window, WM_DUPLICATE_SCAN, false);
             }
-            s->settings.SetServiceInstalled(s->index.ServiceInstalled());
+            s->settings.SetServiceInstalled(!edition::kCustom && s->index.ServiceInstalled());
             app::SettingsController::UiCallbacks settings_callbacks;
             settings_callbacks.pick_image = [s](std::wstring& path) {
                 return PickImageFile(app::CurrentWindow(*s), path);
@@ -1118,7 +1115,6 @@ LRESULT CALLBACK WndProcImpl(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
         if (init_core && !s->isolatedTest && !s->shot.active && !s->menushot)
             app::CleanupAbandonedUpdateStagesAsync();
         s->startupComplete = true;
-        AttachListaryAdapter(*s);
         s->lastFrameTime = std::chrono::steady_clock::now();
         s->renderer.SetDetailsPanelVisible(s->showDetailsPanel);
         s->renderer.SetDetailsPanelWidth(s->detailsPanelWidth);
@@ -1510,7 +1506,7 @@ LRESULT CALLBACK WndProcImpl(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
         if (s && wParam == kTimerUi) {
             SyncUiTimerRate(*s, hwnd, IsWindowVisible(hwnd) && !IsIconic(hwnd));
             bool dirty = TickRecentViews(*s);
-            if (TickChangeTracking(*s)) dirty = true;
+            if (!edition::kCustom && TickChangeTracking(*s)) dirty = true;
             static bool folderSizeResortWaiting = false;
             if (s->folderSizes.TakeChanged()) {
                 dirty = true;
@@ -1896,6 +1892,12 @@ LRESULT CALLBACK WndProcImpl(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
         }
         break;
     }
+
+    case WM_WINSHUN_SEARCH_FAILED:
+        if (s && edition::kCustom) {
+            s->notification_toast.ShowError(hwnd, L"Win顺 搜索", L"无法打开 Win顺 搜索，请检查开始菜单中的搜索快捷方式。");
+        }
+        return 0;
 
     case WM_WORKER_RESULT: {
         if (s) {
@@ -2403,7 +2405,6 @@ LRESULT CALLBACK WndProcImpl(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
         break;
 
     case WM_DESTROY: {
-        if (s) DetachListaryAdapter(*s);
         if (s) CancelPendingTabDrop(*s);
         if (s) CancelDroppedNavigation(*s);
         if (s) CancelAddressPathOpen(*s);
@@ -3250,8 +3251,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR, int nCmdShow) {
                   "keep the system animations without DWM's duplicate caption buttons");
     // Hidden process window (host_window.h), created before the main window
     // so WM_CREATE can point services at it. It owns the single-instance
-    // command endpoint (distinct from the restricted per-window Listary
-    // directory adapter) and forwards the
+    // command endpoint and forwards the
     // process-level notifications in host_routing.h to the most recently
     // active window (WindowRegistry).
     const bool host_created = state.core.host.Create(hInstance,
